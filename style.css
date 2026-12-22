@@ -34,6 +34,10 @@ button:disabled { opacity: .45; cursor: default; }
 :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
+#live { flex: 1 0 100%; font-size: 12px; color: var(--ink); }
+#live button { border-color: var(--gold); color: var(--gold); }
+@media (max-width: 859px) { #account button { padding: 6px 9px; font-size: 13px; } }
+
 /* 탭: 화면을 내려도 위에 붙어 있음 */
 .tabs { position: sticky; top: 0; z-index: 5; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 0 -14px; padding: 8px 14px 4px; background: var(--page); }
 .tabs button { padding: 6px 2px; min-height: 42px; background: linear-gradient(#7a4a26, #5f381c); border: 1px solid var(--wood-dark); border-bottom-width: 3px; color: #ecd9b8; }

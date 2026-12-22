@@ -72,6 +72,7 @@ function loginError(e) {
 }
 
 async function openSample() {
+  stopLive();
   message('가짜 기록을 불러오는 중', '잠시만 기다려 주세요.');
   try { st.rows = await loadSample(); } catch { return message('가짜 기록을 불러오지 못했어요', '새로고침해 주세요.'); }
   st.sample = true; st.picked = null;
@@ -80,19 +81,47 @@ async function openSample() {
 }
 
 async function openReal(user, full = false) {
+  stopLive();
   st.sample = false; st.picked = null;
   message('기록을 받는 중', '처음에는 조금 걸릴 수 있어요.', h('p', { class: 'note', id: 'got' }));
   account.replaceChildren(h('div', { class: 'row' },
-    h('button', { onclick: () => openReal(user) }, '새로 받기'),
+    h('span', { class: 'note', id: 'live', role: 'status' }), h('button', { onclick: () => openReal(user) }, '새로 받기'),
     h('button', { onclick: () => openReal(user, true) }, '전체 다시 받기'),
-    h('button', { onclick: async () => { await signOut(); st.rows = []; loginScreen(); } }, '로그아웃')));
+    h('button', { onclick: async () => { stopLive(); await signOut(); st.rows = []; loginScreen(); } }, '로그아웃')));
   try {
     st.rows = await loadRows({ full, onProgress: n => { const el = document.getElementById('got'); if (el) el.textContent = `${count(n)}건 받음`; } });
     draw();
+    startLive();
   } catch (e) {
     if (e && e.code === 'permission-denied') return rulesHelp(user);
     message('기록을 받지 못했어요', '인터넷 연결을 확인하고 "새로 받기"를 눌러 주세요. ' + ((e && e.code) || ''));
   }
+}
+
+// ----- 자동으로 새 기록 받기 -----
+// 화면을 보고 있는 동안 1분마다, 그리고 다른 앱에 갔다가 돌아왔을 때 확인해요.
+const LIVE_MS = 60000;
+let liveTimer = 0, liveRun = 0, liveAt = 0;
+function startLive() { stopLive(); liveAt = Date.now(); liveTimer = setInterval(checkLive, LIVE_MS); liveNote('자동으로 받는 중'); }
+function stopLive() { clearInterval(liveTimer); liveTimer = 0; liveRun++; }
+function liveNote(...kids) { const el = document.getElementById('live'); if (el) el.replaceChildren(...kids); }
+document.addEventListener('visibilitychange', () => { if (liveTimer && !document.hidden && Date.now() - liveAt > 15000) checkLive(); });
+
+async function checkLive() {
+  if (document.hidden) return;
+  liveAt = Date.now();
+  const run = liveRun;
+  let got;
+  try { got = await loadRows({ live: true }); } catch { if (run === liveRun) liveNote('연결이 끊겼어요. 다시 확인할게요'); return; }
+  if (run !== liveRun) return;   // 받는 사이에 로그아웃했거나 다시 받기를 눌렀음
+  const have = new Set(st.rows.map(r => r.id)), fresh = got.filter(r => !have.has(r.id));
+  if (fresh.length) st.rows = [...fresh, ...st.rows].sort((a, b) => (a.t < b.t ? 1 : -1));
+  const clock = new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+  // 맵을 보거나 표를 펼친 중이면 화면을 갑자기 바꾸지 않고, 눌러서 보게 함
+  const busy = st.tab === 'find' || main.querySelector('.card details[open]') || main.contains(document.activeElement);
+  if (fresh.length && busy) return liveNote(h('button', { onclick: () => { liveNote('자동으로 받는 중'); draw(); } }, '새 기록 보기'));
+  if (fresh.length) draw();
+  if (!document.querySelector('#live button')) liveNote(fresh.length ? `${clock} 새 기록 ${fresh.length}건` : `${clock} 확인함`);
 }
 
 // 로그인은 됐는데 읽기 규칙이 아직 없을 때: 붙여 넣을 규칙을 만들어서 보여 줌
@@ -169,7 +198,7 @@ function homeTab(rows) {
   if (!rows.length) return empty();
   const a = summary(rows), days = byDay(rows).slice(-30);
   const levels = new Map([...groupBy(rows.filter(r => r.mode === 'stage'), r => r.level)].map(([level, l]) => [level, { level, ...summary(l) }]));
-  const tried = [...levels.values()].filter(x => x.push);
+  const tried = [...levels.values()].filter(x => x.fail);   // 한 번도 실패가 없는 판은 "막히는 판"이 아님
   const enough = tried.filter(x => x.push >= 5);          // 5번은 밀어 봐야 "막힌다"고 말할 수 있음
   const hard = (enough.length ? enough : tried).sort((x, y) => y.failRate - x.failRate).slice(0, 4);
   const depth = runDepths(rows.filter(r => r.mode === 'challenge')), far = Math.max(1, ...depth);
@@ -178,7 +207,7 @@ function homeTab(rows) {
   return [
     h('div', { class: 'tiles' }, tile('pawn_water', '플레이한 기기', count(a.devices) + '대'), tile('knight_none', '플레이한 판', count(a.n) + '판'), tile('rook_elec', '플레이 시간', hours), tile('queen_fire', '밀기 성공률', a.push ? pct(1 - a.failRate) : '없음')),
     h('div', { class: 'glance' },
-      hard.length ? h('section', { class: 'card' }, h('h2', {}, '지금 제일 막히는 판'), h('p', { class: 'note' }, enough.length ? '밀었을 때 말이 남은 비율이 가장 높은 판' : '아직 기록이 적어서 순위가 바뀔 수 있어요'), worst(hard)) : null,
+      hard.length ? h('section', { class: 'card' }, h('h2', {}, '지금 제일 막히는 판'), h('p', { class: 'note' }, enough.length ? '밀었을 때 말이 남은 비율이 가장 높은 판' : '아직 기록이 적어서 순위가 바뀔 수 있어요'), worst(hard)) : h('section', { class: 'card' }, h('h2', {}, '지금 제일 막히는 판'), h('p', { class: 'note', style: 'margin:2px 0 0' }, '아직 실패한 판이 없어요')),
       card('난이도 지도', '칸 하나가 판 하나. 밝을수록 많이 실패해요. 누르면 그 판의 기록이 열려요', heatmap(info.theme_order.map(th => ({ name: info.theme_names[th],
         cells: Object.keys(info.levels).filter(l => themeOf(l) === th).sort((x, y) => x.split('_')[1] - y.split('_')[1]).map(level => {
           const x = levels.get(level);
