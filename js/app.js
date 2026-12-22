@@ -83,6 +83,7 @@ async function openSample() {
 
 async function openReal(user, full = false) {
   stopLive();
+  const run = liveRun;   // 받는 사이에 로그아웃하거나 다시 누르면 바뀜 → 늦게 온 결과는 버림
   st.sample = false; st.picked = null;
   message('기록을 받는 중', '처음에는 조금 걸릴 수 있어요.', h('p', { class: 'note', id: 'got' }));
   account.replaceChildren(h('div', { class: 'row' },
@@ -90,31 +91,44 @@ async function openReal(user, full = false) {
     h('button', { onclick: () => openReal(user, true) }, '전체 다시 받기'),
     h('button', { onclick: async () => { stopLive(); await signOut(); st.rows = []; st.stalls = []; loginScreen(); } }, '로그아웃')));
   try {
-    Object.assign(st, await loadRows({ full, onProgress: n => { const el = document.getElementById('got'); if (el) el.textContent = `${count(n)}건 받음`; } }));
+    const got = await loadRows({ full, onProgress: n => { const el = document.getElementById('got'); if (el) el.textContent = `${count(n)}건 받음`; } });
+    if (run !== liveRun) return;
+    st.rows = got.rows; st.stalls = got.stalls;
     draw();
     startLive();
   } catch (e) {
+    if (run !== liveRun) return;
     if (e && e.code === 'permission-denied') return rulesHelp(user);
+    if (e && e.code === 'resource-exhausted') return message('오늘 무료 읽기 횟수를 다 썼어요', '기록은 안전하게 쌓이고 있어요. 한국 시각으로 오후 4~5시쯤 다시 열려요.');
     message('기록을 받지 못했어요', '인터넷 연결을 확인하고 "새로 받기"를 눌러 주세요. ' + ((e && e.code) || ''));
   }
 }
 
 // ----- 자동으로 새 기록 받기 -----
 // 화면을 보고 있는 동안 1분마다, 그리고 다른 앱에 갔다가 돌아왔을 때 확인해요.
-const LIVE_MS = 60000;
-let liveTimer = 0, liveRun = 0, liveAt = 0;
-function startLive() { stopLive(); liveAt = Date.now(); liveTimer = setInterval(checkLive, LIVE_MS); liveNote('자동으로 받는 중'); }
+// Firestore는 받은 기록 수만큼 무료 횟수를 써요. 최근 기록이 많으면 확인 간격을 늘려서 한 시간에 1,500건쯤으로 묶어요.
+const LIVE_MS = 60000, LIVE_MAX_MS = 15 * 60000, READ_MS = 2400;
+let liveTimer = 0, liveRun = 0, liveAt = 0, liveGap = LIVE_MS, checking = false;
+function startLive() { stopLive(); liveAt = Date.now(); liveGap = LIVE_MS; checking = false; liveTimer = setInterval(() => { if (Date.now() - liveAt >= liveGap - 1000) checkLive(); }, LIVE_MS); liveNote('자동으로 받는 중'); }
 function stopLive() { clearInterval(liveTimer); liveTimer = 0; liveRun++; }
 function liveNote(...kids) { const el = document.getElementById('live'); if (el) el.replaceChildren(...kids); }
-document.addEventListener('visibilitychange', () => { if (liveTimer && !document.hidden && Date.now() - liveAt > 15000) checkLive(); });
+document.addEventListener('visibilitychange', () => { if (liveTimer && !document.hidden && Date.now() - liveAt > Math.max(15000, liveGap / 4)) checkLive(); });
 
 async function checkLive() {
-  if (document.hidden) return;
+  if (document.hidden || checking) return;   // 인터넷이 느려서 앞 확인이 안 끝났으면 겹쳐 보내지 않음
+  checking = true;
   liveAt = Date.now();
   const run = liveRun;
   let got;
-  try { got = await loadRows({ live: true }); } catch { if (run === liveRun) liveNote('연결이 끊겼어요. 다시 확인할게요'); return; }
+  try { got = await loadRows({ live: true }); } catch (e) {
+    if (run !== liveRun) return;
+    checking = false;
+    if (e && e.code === 'resource-exhausted') { stopLive(); return liveNote('오늘 무료 읽기 횟수를 다 써서 자동 받기를 멈췄어요'); }
+    return liveNote('연결이 끊겼어요. 다시 확인할게요');
+  }
   if (run !== liveRun) return;   // 받는 사이에 로그아웃했거나 다시 받기를 눌렀음
+  checking = false;
+  liveGap = Math.min(LIVE_MAX_MS, Math.max(LIVE_MS, got.reads * READ_MS));
   const fresh = [];
   for (const k of ['rows', 'stalls']) {
     const have = new Set(st[k].map(r => r.id)), add = got[k].filter(r => !have.has(r.id));

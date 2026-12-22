@@ -11,9 +11,12 @@ const CONFIG = {
 };
 const PAGE = 1000;        // 한 번에 받는 기록 수
 const LIVE_HOURS = 3;     // 켜 둔 동안 자동으로 볼 때는 최근 3시간 안에 시작한 판만 확인 (무료 읽기 횟수 아끼기)
-const RECENT_DAYS = 14;   // 두 번째부터는 최근 14일 치만 다시 받음
+const RECENT_DAYS = 14;   // 하루에 한 번은 최근 14일 치를 다시 받음 (인터넷이 끊겼다가 늦게 온 기록까지)
+const AGAIN_DAYS = 1;     // 같은 날 또 열면 어제와 오늘 것만
+const DEEP = 'domino-mate-deep-day';
 
 let fb, app, auth;
+let session = 0;   // 로그아웃하면 바뀜. 받던 중에 로그아웃했으면 그 기록은 저장하지 않음
 
 // Firebase 도구는 커서, 필요할 때 처음 한 번만 불러와요
 async function firebase() {
@@ -35,18 +38,21 @@ export async function signIn() {
   return (await fb.signInWithPopup(auth, new fb.GoogleAuthProvider())).user;
 }
 export async function signOut() {
+  session++;
   await firebase();
   await fb.signOut(auth);
   await store('readwrite', s => s.clear());
+  try { localStorage.removeItem(DEEP); } catch { /* 저장이 막힌 브라우저 */ }
 }
 
 // 기록 받기. full 이 참이면 처음부터 전부 다시, live 가 참이면 방금 들어온 것만 확인해요.
 export async function loadRows({ full = false, live = false, onProgress = () => {} } = {}) {
+  const mine = session, today = dayString(Date.now());
   await firebase();
   const old = full ? [] : (await store('readonly', s => s.getAll())) || [];
   // 판 시작 시각(t)은 "2026-12-22 23:26:50+09:00" 같은 글자라서 글자 순서 = 시간 순서예요.
   // 옛 기록은 t가 숫자라 이 조건에 자동으로 안 걸려요.
-  const from = live ? kstString(Date.now() - LIVE_HOURS * 3600000) : old.length ? dayString(Date.now() - RECENT_DAYS * 86400000) : '2026';
+  const from = live ? kstString(Date.now() - LIVE_HOURS * 3600000) : old.length ? dayString(Date.now() - (deepDay() === today ? AGAIN_DAYS : RECENT_DAYS) * 86400000) : '2026';
   const events = fb.collection(fb.getFirestore(app), 'events');
   const fresh = [];
   let after = null;
@@ -59,13 +65,17 @@ export async function loadRows({ full = false, live = false, onProgress = () => 
     if (snap.docs.length < PAGE) break;
     after = snap.docs[snap.docs.length - 1];
   }
+  if (mine !== session) throw Object.assign(new Error('로그아웃함'), { code: 'signed-out' });
   if (full) await store('readwrite', s => s.clear());
   await store('readwrite', s => { for (const x of fresh) s.put(x); });
-  if (live) return tidy(fresh);   // 화면에 이미 있는 기록과 합치는 건 app.js 가 함
+  if (!live) { try { localStorage.setItem(DEEP, today); } catch { /* 저장이 막힌 브라우저 */ } }
+  if (live) return { ...tidy(fresh), reads: fresh.length };   // 화면에 이미 있는 기록과 합치는 건 app.js 가 함
   const all = new Map(old.map(x => [x.id, x]));
   for (const x of fresh) all.set(x.id, x);
   return tidy([...all.values()]);
 }
+
+const deepDay = () => { try { return localStorage.getItem(DEEP); } catch { return null; } };
 
 // 한국 시각 글자 (기록의 t 와 같은 모양)
 const kstString = ms => new Date(ms + 9 * 3600000).toISOString().slice(0, 19).replace('T', ' ');
