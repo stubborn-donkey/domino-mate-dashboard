@@ -50,7 +50,7 @@ func _init() -> void:
 func slim(m: Dictionary) -> Dictionary:
 	var ens := []
 	for e in m.enemies:
-		ens.append({x = e.x, y = e.y, type = e.type, pc = e.get("pc", "king"), el = e.get("imm", ""), weak = e.get("weak", ""), hp = e.hp})
+		ens.append({x = e.x, y = e.y, type = e.type, pc = "queen" if e.get("kind") == "mid" else e.get("pc", "king"), el = e.get("imm", ""), weak = e.get("weak", ""), hp = e.hp})
 	var sol := []
 	for line in m.sol:
 		for d in line:

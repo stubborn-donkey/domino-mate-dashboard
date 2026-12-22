@@ -47,8 +47,9 @@ function ticks(max, whole) {
 }
 
 // 세로로 그리는 두 그림이 함께 쓰는 틀. 폰에서는 폭을 좁게 잡아 글자가 작아지지 않게 해요.
-function frame(n, max, format, whole, label) {
-  const W = Math.min(1000, Math.max(320, document.documentElement.clientWidth - 66)), H = 220;
+function frame(n, max, format, whole, label, half) {
+  const wide = document.documentElement.clientWidth;
+  const W = wide < 860 ? Math.max(290, wide - 58) : half ? 500 : 1020, H = half ? 190 : 220;
   const L = 46, R = 14, T = 20, B = 28;
   const ys = ticks(max, whole), top = ys[ys.length - 1];
   const y = v => T + (H - T - B) * (1 - v / top);
@@ -61,12 +62,14 @@ function frame(n, max, format, whole, label) {
 const hit = (f, i, text) => tip(s('rect', { class: 'hit', x: f.L + f.slot * i, y: f.T, width: f.slot, height: f.H - f.T - f.B, tabindex: 0, 'aria-label': text }), text);
 
 // 날짜 선 그래프. points: { name, value, tip }
-export function lineChart(points, { format, label }) {
+export function lineChart(points, { format, label, half }) {
   if (!points.length) return empty();
-  const f = frame(points.length, Math.max(...points.map(p => p.value)), format, true, label);
+  const f = frame(points.length, Math.max(...points.map(p => p.value)), format, true, label, half);
   const last = points.length - 1;
+  const path = points.map((p, i) => `${f.x(i)},${f.y(p.value)}`).join(' ');
   f.svg.append(
-    s('polyline', { points: points.map((p, i) => `${f.x(i)},${f.y(p.value)}`).join(' '), fill: 'none', stroke: 'var(--blue)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }),
+    s('polygon', { points: `${f.x(0)},${f.y(0)} ${path} ${f.x(last)},${f.y(0)}`, fill: 'var(--blue)', 'fill-opacity': 0.12 }),
+    s('polyline', { points: path, fill: 'none', stroke: 'var(--blue)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }),
     s('circle', { cx: f.x(last), cy: f.y(points[last].value), r: 4, fill: 'var(--blue)', stroke: 'var(--card)', 'stroke-width': 2 }),
     ...points.map((p, i) => ((last - i) % f.every ? null : s('text', { x: f.x(i), y: f.H - 8, 'text-anchor': 'middle' }, p.name))).filter(Boolean),
     ...points.map((p, i) => hit(f, i, p.tip)));
@@ -74,15 +77,26 @@ export function lineChart(points, { format, label }) {
 }
 
 // 세로 막대 (단계별). points: { name, value, tip }
-export function columns(points, { format, label, whole }) {
+export function columns(points, { format, label, whole, half, color = 'var(--blue)' }) {
   if (!points.length) return empty();
-  const f = frame(points.length, Math.max(...points.map(p => p.value || 0)), format, whole, label);
+  const f = frame(points.length, Math.max(...points.map(p => p.value || 0)), format, whole, label, half);
   const w = Math.min(24, f.slot - 2), base = f.y(0);
   points.forEach((p, i) => {
     const x = f.x(i) - w / 2, y0 = f.y(p.value || 0), r = Math.min(4, w / 2, base - y0);
-    if (p.value) f.svg.append(s('path', { d: `M${x} ${base}V${y0 + r}Q${x} ${y0} ${x + r} ${y0}H${x + w - r}Q${x + w} ${y0} ${x + w} ${y0 + r}V${base}Z`, fill: 'var(--blue)', 'fill-opacity': p.n < FEW ? 0.4 : 1 }));
+    if (p.value) f.svg.append(s('path', { d: `M${x} ${base}V${y0 + r}Q${x} ${y0} ${x + r} ${y0}H${x + w - r}Q${x + w} ${y0} ${x + w} ${y0 + r}V${base}Z`, fill: color, 'fill-opacity': p.n < FEW ? 0.4 : 1 }));
     if (i % f.every === 0) f.svg.append(s('text', { x: f.x(i), y: f.H - 8, 'text-anchor': 'middle' }, p.name));
     f.svg.append(hit(f, i, p.tip));
   });
   return f.svg;
+}
+
+// 난이도 지도: 칸 하나 = 판 하나, 밝을수록 많이 실패
+// rows: [{ name, cells: [{ label, rate, few, tip, level }] }]
+const HEAT = ['var(--heat0)', 'var(--heat1)', 'var(--heat2)', 'var(--heat3)', 'var(--heat4)'];
+const step = v => Math.min(4, Math.floor(v * 5));
+export function heatmap(rows, onPick) {
+  const wide = Math.max(...rows.map(r => r.cells.length));
+  return h('div', {}, h('div', { class: 'heat', style: `--n:${wide}` }, rows.map(r => [h('b', {}, r.name), h('div', { class: 'cells' }, r.cells.map(c =>
+    tip(h('button', { class: 'cell' + (c.rate === null ? ' none' : step(c.rate) > 2 ? ' lit' : '') + (c.few && c.rate !== null ? ' few' : ''), style: c.rate === null ? null : `background:${HEAT[step(c.rate)]}`, 'aria-label': c.tip, onclick: () => onPick(c.level) }, c.label), c.tip)))])),
+    h('div', { class: 'heatkey' }, '실패율 0%', h('span', {}, HEAT.map(x => h('i', { style: `background:${x}` }))), '100%', h('span', { class: 'pair' }, h('i', { class: 'cell few' }), '기록 5건 미만'), h('span', { class: 'pair' }, h('i', { class: 'cell none' }), '기록 없음')));
 }

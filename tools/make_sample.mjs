@@ -46,15 +46,17 @@ function visit(sol, enemies, failChance, quitChance, base) {
 }
 
 const rows = [];
-const order = Object.keys(stages.levels);
+// 게임에서 깨는 순서대로
+const place = l => stages.theme_order.indexOf(l.split('_')[0]) * 100 + Number(l.split('_')[1]);
+const order = Object.keys(stages.levels).sort((a, b) => place(a) - place(b));
 for (let u = 0; u < 12; u++) {
   const uid = 'sample-device-' + two(u + 1), os = u % 4 === 3 ? 'Web' : 'Android', ver = pick(['0.1.31', '0.1.32']);
   let ago = int(14, 28);
   const reach = int(10, order.length);   // 이 기기가 어디까지 했나
   for (let i = 0; i < reach; i++) {
-    const lv = stages.levels[order[i]], place = Number(order[i].split('_')[1]);
+    const lv = stages.levels[order[i]], nth = Number(order[i].split('_')[1]);
     const tutorial = order[i].startsWith('tutorial');
-    const hard = tutorial ? 0.1 + place * 0.02 : 0.35 + place * 0.045;
+    const hard = tutorial ? 0.1 + nth * 0.02 : 0.35 + nth * 0.045;
     for (let again = 0; again < 3; again++) {
       const v = visit(lv.board.sol, lv.board.enemies.length, hard, tutorial ? 0.02 : 0.05, tutorial ? 8 : 25);
       const ok = v.attempt_results.includes('clear');

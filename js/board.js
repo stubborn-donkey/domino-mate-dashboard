@@ -6,11 +6,10 @@ const C = 40;   // 한 칸 크기
 const DIR = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
 const EL = { '': '#faf0ce', fire: '#ff6b3d', water: '#3aa0ff', elec: '#facb42' };
 const EL_NAME = { '': '무속성', fire: '불', water: '물', elec: '전기' };
-const FLOOR = ['#4a505c', '#434955'];
+const FLOOR = ['#4b4757', '#403c4b'];
 const TILE = { rock: '#8b8880', water: '#1f5f94', lava: '#a63a1c', wood: '#7a5230', hole: '#101216', puddle: '#4d7391', wire: null, mir: '#5d6470', door: '#6e4d2c', sw: null, lily: '#1f5f94' };
 const TILE_NAME = { rock: '바위', water: '물', lava: '용암', wood: '장작', hole: '구멍', puddle: '물웅덩이', wire: '전선', mir: '반사벽', door: '문', sw: '버튼', lily: '연잎' };
-const PIECE = { pawn: '♟', bishop: '♝', knight: '♞', rook: '♜', king: '♚' };
-const PIECE_NAME = { pawn: '폰', bishop: '비숍', knight: '나이트', rook: '룩', king: '킹' };
+const PIECE_NAME = { pawn: '폰', bishop: '비숍', knight: '나이트', rook: '룩', queen: '퀸', king: '킹' };
 
 function tile(t, m, x, y) {
   const px = x * C, py = y * C, cx = px + C / 2, cy = py + C / 2, g = [];
@@ -28,13 +27,15 @@ function tile(t, m, x, y) {
   return g;
 }
 
+// 말 그림은 게임에서 쓰는 도트 그림 그대로. 몸 색 = 속성 (퀸·킹은 약점 색)
+const spriteOf = e => `art/pieces/${e.pc in PIECE_NAME ? e.pc : 'pawn'}_${(['queen', 'king'].includes(e.pc) ? e.weak : e.el) || 'none'}.png`;
+
 function enemy(e, x, y) {
-  const cx = x * C + C / 2, cy = y * C + C / 2;
+  const px = x * C, py = y * C;
   return [
-    s('circle', { cx, cy, r: 16, fill: '#1c1a20', stroke: EL[e.el] || EL[''], 'stroke-width': 3 }),
-    // 글자 뒤의 \uFE0E 는 폰에서 이모지로 바뀌지 말라는 표시
-    s('text', { x: cx, y: cy + 8, 'text-anchor': 'middle', 'font-size': 23, fill: '#f4ead2' }, (PIECE[e.pc] || '?') + '\uFE0E'),
-    e.hp > 1 ? s('g', {}, s('circle', { cx: cx + 13, cy: cy - 12, r: 7.5, fill: '#dc3c3d' }), s('text', { x: cx + 13, y: cy - 8, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: '#fff' }, String(e.hp))) : null,
+    s('ellipse', { cx: px + C / 2, cy: py + C - 6, rx: 13, ry: 4, fill: '#000', 'fill-opacity': 0.35 }),
+    s('image', { href: spriteOf(e), x: px + 5, y: py + C - 62, width: 30, height: 60, style: 'image-rendering:pixelated' }),
+    e.hp > 1 ? s('g', {}, s('rect', { x: px + C - 15, y: py + C - 15, width: 14, height: 14, rx: 3, fill: '#dc3c3d' }), s('text', { x: px + C - 8, y: py + C - 4, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: '#fff' }, String(e.hp))) : null,
   ];
 }
 
@@ -60,7 +61,7 @@ export function parseLayout(list, board) {
 }
 
 // 도전 맵의 말에는 종류(type)만 있어서 이름표(foes)로 모양과 속성을 채움
-export function drawBoard(board, layout, foes) {
+export function drawBoard(board, layout, foes, small = false) {
   const { W, H } = board;
   if (!(W > 0 && H > 0 && W <= 40 && H <= 40) || board.cells.length !== W * H) throw new Error('맵 크기가 이상해요');
   const svg = s('svg', { viewBox: `0 0 ${W * C} ${H * C}`, role: 'img', 'aria-label': `가로 ${W}칸, 세로 ${H}칸 맵. 놓은 도미노 ${layout.length}개` });
@@ -71,15 +72,17 @@ export function drawBoard(board, layout, foes) {
     if (c.t in TILE) tiles.add(c.t);
     if (c.push) svg.append(s('rect', { x: x * C + 3, y: y * C + 3, width: C - 6, height: C - 6, rx: 4, fill: 'none', stroke: '#7dff9b', 'stroke-width': 2.5, 'stroke-dasharray': '6 4' }));
   });
-  for (const e of board.enemies) {
-    const foe = foes[e.type] || { pc: 'king', el: '' };
-    const full = { pc: e.pc || foe.pc, el: e.el ?? e.imm ?? foe.el, hp: e.hp };
-    svg.append(...enemy(full, e.x, e.y).filter(Boolean));
-    pcs.add(full.pc); els.add(full.el);
-  }
   for (const b of board.balls) svg.append(s('circle', { cx: b.x * C + C / 2, cy: b.y * C + C / 2, r: 11, fill: '#cfd6e4', stroke: '#14161b', 'stroke-width': 2 }));
   for (const d of board.doms) if (DIR[d.dir]) svg.append(domino({ x: d.x, y: d.y, dir: d.dir, k: d.p.k, el: d.p.el }, true));
   for (const d of layout) { svg.append(domino(d, false)); els.add(d.el); }
+  // 말은 키가 커서 윗칸을 살짝 가려요. 위쪽 줄부터 그려야 앞뒤가 맞아요.
+  for (const e of [...board.enemies].sort((a, b) => a.y - b.y)) {
+    const foe = foes[e.type] || { pc: 'king', el: '' };
+    const full = { pc: e.pc || foe.pc, el: e.el ?? e.imm ?? foe.el, weak: e.weak || '', hp: e.hp };
+    svg.append(...enemy(full, e.x, e.y).filter(Boolean));
+    pcs.add(full.pc); if (!['queen', 'king'].includes(full.pc)) els.add(full.el);
+  }
+  if (small) return h('div', { class: 'board' }, svg);   // 작은 미리보기는 설명 없이 그림만
   return h('div', {}, h('div', { class: 'board' }, svg), key(tiles, pcs, els, board));
 }
 
@@ -87,11 +90,11 @@ export function drawBoard(board, layout, foes) {
 function key(tiles, pcs, els, board) {
   const icon = (...kids) => s('svg', { viewBox: `0 0 ${C} ${C}`, 'aria-hidden': 'true' }, ...kids);
   const item = (pic, name) => h('span', {}, pic, name);
-  const push = s('rect', { x: 3, y: 3, width: C - 6, height: C - 6, rx: 4, fill: '#434955', stroke: '#7dff9b', 'stroke-width': 3, 'stroke-dasharray': '6 4' });
+  const push = s('rect', { x: 3, y: 3, width: C - 6, height: C - 6, rx: 4, fill: '#403c4b', stroke: '#7dff9b', 'stroke-width': 3, 'stroke-dasharray': '6 4' });
   return h('div', { class: 'boardkey' },
     item(icon(push), '밀기 칸'),
     [...tiles].map(t => item(icon(...tile(t, 0, 0, 0)), TILE_NAME[t])),
-    [...pcs].map(p => item(icon(...enemy({ pc: p, el: '', hp: 1 }, 0, 0).filter(Boolean)), PIECE_NAME[p] || p)),
+    [...pcs].map(p => item(s('svg', { viewBox: '-10 -22 60 62', 'aria-hidden': 'true' }, ...enemy({ pc: p, el: '', weak: '', hp: 1 }, 0, 0).filter(Boolean)), (PIECE_NAME[p] || p) + (p === 'queen' || p === 'king' ? ' (몸 색 = 약점)' : ''))),
     [...els].filter(Boolean).map(e => item(icon(s('rect', { width: C, height: C, fill: EL[e] })), EL_NAME[e] + ' 속성')),
     board.doms.length ? item(icon(s('rect', { width: C, height: C, fill: '#9aa0ab' })), '처음부터 있던 도미노') : null,
     board.balls.length ? item(icon(s('circle', { cx: 20, cy: 20, r: 14, fill: '#cfd6e4' })), '구슬') : null);

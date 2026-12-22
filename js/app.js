@@ -2,7 +2,7 @@
 import { h, tip, pct, count, dec, time } from './ui.js';
 import { currentUser, signIn, signOut, loadRows, loadSample } from './data.js';
 import { summary, filterRows, groupBy, byDay, runDepths, byRelic, won, failsOf } from './stats.js';
-import { card, bars, stacks, lineChart, columns, empty } from './charts.js';
+import { card, bars, stacks, lineChart, columns, heatmap, empty } from './charts.js';
 import { drawBoard, parseLayout } from './board.js';
 import { unpackMap } from './variant.js';
 
@@ -14,7 +14,7 @@ const FIRST = innerWidth < 860 ? 12 : 40;   // 목록에 처음 보여 줄 개�
 
 // 지금 화면 상태. 이 값을 바꾸고 draw() 를 부르면 화면이 새로 그려져요.
 const st = {
-  rows: [], sample: false, tab: 'home', theme: 'tutorial', metric: 'failRate',
+  rows: [], sample: false, tab: 'home', theme: 'tutorial', metric: 'failRate', chart: 0, filterOpen: false,
   filter: { days: 0, ver: '', os: '', extra: false, hideMine: false, mine: new Set(readMine()) },
   find: { mode: '', level: '', result: '' }, picked: null, layout: 'failed', shown: FIRST,
 };
@@ -75,7 +75,7 @@ async function openSample() {
   message('가짜 기록을 불러오는 중', '잠시만 기다려 주세요.');
   try { st.rows = await loadSample(); } catch { return message('가짜 기록을 불러오지 못했어요', '새로고침해 주세요.'); }
   st.sample = true; st.picked = null;
-  account.replaceChildren(h('button', { onclick: () => { location.hash = ''; loginScreen(); } }, '로그인 화면으로'));
+  account.replaceChildren(h('button', { onclick: () => { location.hash = ''; loginScreen(); } }, '로그인'));
   draw();
 }
 
@@ -141,12 +141,15 @@ function check(label, on, onchange) {
 }
 function filters() {
   const f = st.filter, all = k => [...new Set(st.rows.map(r => r[k]))].sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
-  return h('div', { class: 'row filters' },
+  // 평소에는 한 줄로 접어 두고, 지금 조건만 글로 보여 줌
+  const now = [f.days ? `최근 ${f.days}일` : '전체 기간', f.ver ? `버전 ${f.ver}` : '모든 버전', f.os || '모든 환경', f.hideMine && f.mine.size ? '내 기기 뺌' : '', f.extra ? '개발자·연습 포함' : ''].filter(Boolean).join(', ');
+  const box = h('details', { class: 'filters', open: st.filterOpen, ontoggle: () => { st.filterOpen = box.open; } }, h('summary', {}, '조건: ' + now), h('div', { class: 'row' },
     select('기간', String(f.days), [['0', '전체 기간'], ['7', '최근 7일'], ['30', '최근 30일']], v => { f.days = Number(v); }),
     select('게임 버전', f.ver, [['', '모든 버전'], ...all('ver').map(v => [v, v])], v => { f.ver = v; }),
     select('실행 환경', f.os, [['', '모든 환경'], ...all('os').map(v => [v, v])], v => { f.os = v; }),
     f.mine.size ? check('내 기기 빼기', f.hideMine, v => { f.hideMine = v; }) : null,
-    check('개발자 모드·연습 포함', f.extra, v => { f.extra = v; }));
+    check('개발자 모드·연습 포함', f.extra, v => { f.extra = v; })));
+  return box;
 }
 
 // 막대를 누르면 그 판의 기록만 모아 보기
@@ -158,24 +161,49 @@ const themeOf = level => level.split('_')[0];
 const levelName = level => (info.levels[level] ? info.levels[level].name : '');
 const levelLabel = level => (level[0] === 'c' && !level.includes('_') ? `도전 ${level.slice(1)}단계` : `${info.theme_names[themeOf(level)] || themeOf(level)} ${level.split('_')[1]}`);
 
+// 큰 숫자 한 칸 (왼쪽에 게임 말 그림)
+const tile = (piece, k, v) => h('div', { class: 'tile' }, h('img', { src: `art/pieces/${piece}.png`, alt: '' }), h('div', {}, h('span', {}, k), h('b', {}, v)));
+
 // ----- 탭 1: 한눈에 -----
 function homeTab(rows) {
   if (!rows.length) return empty();
-  const a = summary(rows), days = byDay(rows);
-  const hard = [...groupBy(rows.filter(r => r.mode === 'stage'), r => r.level)].map(([level, list]) => ({ level, ...summary(list) }))
-    .filter(x => x.push >= 5).sort((x, y) => y.failRate - x.failRate).slice(0, 10);
+  const a = summary(rows), days = byDay(rows).slice(-30);
+  const levels = new Map([...groupBy(rows.filter(r => r.mode === 'stage'), r => r.level)].map(([level, l]) => [level, { level, ...summary(l) }]));
+  const tried = [...levels.values()].filter(x => x.push);
+  const enough = tried.filter(x => x.push >= 5);          // 5번은 밀어 봐야 "막힌다"고 말할 수 있음
+  const hard = (enough.length ? enough : tried).sort((x, y) => y.failRate - x.failRate).slice(0, 4);
+  const depth = runDepths(rows.filter(r => r.mode === 'challenge')), far = Math.max(1, ...depth);
+  const reach = Array.from({ length: far }, (_, i) => depth.filter(d => d === i + 1).length);
+  const hours = a.play >= 36000 ? Math.round(a.play / 3600) + '시간' : a.play >= 3600 ? Math.round(a.play / 360) / 10 + '시간' : Math.round(a.play / 60) + '분';
   return [
-    h('div', { class: 'tiles' }, [['기기', count(a.devices)], ['판', count(a.n)], ['플레이 시간', time(a.play)], ['밀기 성공률', a.push ? pct(1 - a.failRate) : '기록 없음']]
-      .map(([k, v]) => h('div', { class: 'tile' }, h('span', {}, k), h('b', {}, v)))),
-    card('날짜별 플레이한 판', '한국 시각 기준, 판을 시작한 날', lineChart(days.map(d => ({ name: d.day.slice(5).replace('-', '/'), value: d.boards, tip: `${d.day}\n판 ${count(d.boards)}개\n기기 ${count(d.devices)}대` })), { format: count, label: '날짜별 플레이한 판 수' }),
-      { head: ['날짜', '판', '기기'], rows: days.map(d => [d.day, d.boards, d.devices]) }),
-    card('가장 많이 실패한 스테이지 10', '민 횟수 가운데 말이 남은 비율. 5번 이상 민 판만 셈. 누르면 기록을 볼 수 있어요', levelBars(hard, 'failRate', pct, 1), levelTable(hard)),
+    h('div', { class: 'tiles' }, tile('pawn_water', '플레이한 기기', count(a.devices) + '대'), tile('knight_none', '플레이한 판', count(a.n) + '판'), tile('rook_elec', '플레이 시간', hours), tile('queen_fire', '밀기 성공률', a.push ? pct(1 - a.failRate) : '없음')),
+    h('div', { class: 'glance' },
+      hard.length ? h('section', { class: 'card' }, h('h2', {}, '지금 제일 막히는 판'), h('p', { class: 'note' }, enough.length ? '밀었을 때 말이 남은 비율이 가장 높은 판' : '아직 기록이 적어서 순위가 바뀔 수 있어요'), worst(hard)) : null,
+      card('난이도 지도', '칸 하나가 판 하나. 밝을수록 많이 실패해요. 누르면 그 판의 기록이 열려요', heatmap(info.theme_order.map(th => ({ name: info.theme_names[th],
+        cells: Object.keys(info.levels).filter(l => themeOf(l) === th).sort((x, y) => x.split('_')[1] - y.split('_')[1]).map(level => {
+          const x = levels.get(level);
+          return { level, label: level.split('_')[1], rate: x ? x.failRate : null, few: !!x && x.n < 5, tip: x ? levelTip(x) : `${levelLabel(level)} ${levelName(level)}\n아직 기록이 없어요` };
+        }) })), level => goFind('stage', level)), levelTable([...levels.values()].sort((x, y) => order(x.level) - order(y.level) || x.level.localeCompare(y.level, 'en', { numeric: true })))),
+      card('하루에 몇 판', '한국 시각 기준, 최근 30일까지', lineChart(days.map(d => ({ name: d.day.slice(5).replace('-', '/'), value: d.boards, tip: `${d.day}\n판 ${count(d.boards)}개\n기기 ${count(d.devices)}대` })), { format: count, label: '날짜별 플레이한 판 수', half: true }),
+        { head: ['날짜', '판', '기기'], rows: days.map(d => [d.day, d.boards, d.devices]) }),
+      depth.length ? card('도전이 끝난 단계', `도전 ${count(depth.length)}번 가운데 가장 멀리 간 단계는 ${far}`, columns(reach.map((n, i) => ({ name: String(i + 1), value: n, n: 99, tip: `${i + 1}단계에서 끝남: ${n}번` })), { format: count, whole: true, half: true, label: '도전이 끝난 단계별 횟수' }),
+        { head: ['단계', '끝난 도전'], rows: reach.map((n, i) => [i + 1, n]) }) : null),
   ];
+}
+
+// 1등은 맵 그림과 함께 크게, 2~4등은 막대로
+function worst([top, ...rest]) {
+  return h('div', { class: 'worst' },
+    h('button', { class: 'big', onclick: () => goFind('stage', top.level), 'aria-label': levelTip(top) },
+      info.levels[top.level] ? drawBoard(info.levels[top.level].board, [], info.foes, true) : null,
+      h('span', { class: 'what' }, h('span', {}, h('b', {}, `${levelLabel(top.level)} ${levelName(top.level)}`), h('span', { class: 'note' }, `${count(top.push)}번 밀어서 ${count(top.fail)}번 실패`)),
+        h('span', { class: 'rate' }, pct(top.failRate), h('small', {}, '실패')))),
+    rest.length ? levelBars(rest, 'failRate', pct, 1) : null);
 }
 
 function levelBars(list, key, format, max) {
   return bars(list.map(x => ({ level: x.level, name: levelLabel(x.level), sub: levelName(x.level), n: x.n, values: [x[key]], tip: levelTip(x) })),
-    { series: [{ name: '', color: 'var(--blue)' }], max, format, onPick: r => goFind('stage', r.level) });
+    { series: [{ name: '', color: key === 'failRate' ? 'var(--fail)' : 'var(--blue)' }], max, format, onPick: r => goFind('stage', r.level) });
 }
 const levelTip = x => `${levelLabel(x.level)} ${levelName(x.level)}\n기록 ${count(x.n)}건 (기기 ${count(x.devices)}대)\n밀기 ${count(x.push)}번 가운데 실패 ${count(x.fail)}번\n플레이 시간 중앙값 ${time(x.medianPlay)}\n못 깨고 나감 ${pct(x.quitRate)}`;
 const levelTable = list => ({ head: ['판', '이름', '기록', '기기', '깬 기기', '밀기', '실패율', '시간 중앙값', '못 깨고 나감'],
@@ -190,13 +218,15 @@ function stageTab(rows) {
   return [
     h('div', { class: 'chips', style: 'margin-bottom:16px' }, info.theme_order.map(t => h('button', { 'aria-pressed': String(st.theme === t), onclick: () => { st.theme = t; draw(); } }, info.theme_names[t]))),
     h('p', { class: 'note', style: 'margin-bottom:12px' }, '막대를 누르면 그 판의 기록으로 넘어가요. 기록이 5건보다 적은 판은 흐리게 보여요.'),
-    h('div', { class: 'grid2' },
+    h('div', { class: 'chips phone', style: 'margin-bottom:12px' }, ['실패율', '시간', '그만둔 곳', '별'].map((n, i) => h('button', { 'aria-pressed': String(st.chart === i), onclick: () => { st.chart = i; draw(); } }, n))),
+    h('div', { class: 'grid2 charts' }, [
       card('밀기 실패율', '민 횟수 가운데 말이 남은 비율', levelBars(list, 'failRate', pct, 1), levelTable(list)),
       card('플레이 시간', '한 번 들어와서 쓴 시간의 중앙값', levelBars(list, 'medianPlay', time)),
       card('어디서 그만두나', '해 본 기기와 깬 기기의 수', bars(list.map(x => ({ ...one(x), values: [x.devices, x.clearedDevices], tip: `${levelTip(x)}\n해 본 기기 ${x.devices}대, 깬 기기 ${x.clearedDevices}대` })),
         { series: [{ name: '해 본 기기', color: 'var(--orange)' }, { name: '깬 기기', color: 'var(--blue)' }], format: count, onPick: pick })),
       card('받은 별', '깬 기기마다 가장 많이 받은 별의 비율', stacks(list.filter(x => x.clearedDevices).map(x => ({ ...one(x), n: x.clearedDevices, values: x.stars, tip: `${levelLabel(x.level)} ${levelName(x.level)}\n` + x.stars.map((n, i) => `별 ${i}개: ${n}대`).join('\n') })), { series: starSeries, onPick: pick }),
-        { head: ['판', '별 0개', '별 1개', '별 2개', '별 3개'], rows: list.map(x => [levelLabel(x.level), ...x.stars]) })),
+        { head: ['판', '별 0개', '별 1개', '별 2개', '별 3개'], rows: list.map(x => [levelLabel(x.level), ...x.stars]) }),
+    ].map((c, i) => { if (i === st.chart) c.classList.add('on'); return c; })),
   ];
 }
 
@@ -211,13 +241,15 @@ function challengeTab(rows) {
   const reach = Array.from({ length: far }, (_, i) => ({ stage: i + 1, n: depth.filter(d => d === i + 1).length }));
   const stages = [...groupBy(list, r => r.stage)].sort((a, b) => a[0] - b[0]).map(([stage, l]) => ({ stage, ...summary(l) }));
   const [name, format] = METRIC[st.metric], relics = byRelic(list), rname = k => info.relics[k] || k;
+  const best = Math.max(0, ...list.map(r => r.score || 0)), mid = [...depth].sort((a, b) => a - b)[depth.length >> 1];
   return [
+    h('div', { class: 'tiles' }, tile('pawn_none', '끝난 도전', count(depth.length) + '번'), tile('knight_elec', '보통 가는 곳', (mid || 0) + '단계'), tile('king_fire', '가장 멀리', far + '단계'), tile('queen_elec', '최고 점수', best ? count(best) : '없음')),
     card('도전이 끝난 단계', `도전 ${count(depth.length)}번이 각각 어디까지 갔는지. 9단계마다 킹이 나와요. 진행 중인 도전은 아직 안 보여요`,
       columns(reach.map(x => ({ name: String(x.stage), value: x.n, n: 99, tip: `${x.stage}단계에서 끝남: ${x.n}번` })), { format: count, whole: true, label: '도전이 끝난 단계별 횟수' }),
       { head: ['단계', '끝난 도전'], rows: reach.map(x => [x.stage, x.n]) }),
     card('단계별로 보기', st.metric === 'failRate' ? '민 횟수 가운데 말이 남은 비율' : `판 하나에서 ${name} 평균`, h('div', {},
       h('div', { class: 'chips', style: 'margin-bottom:12px' }, Object.entries(METRIC).map(([k, [n]]) => h('button', { 'aria-pressed': String(st.metric === k), onclick: () => { st.metric = k; draw(); } }, n))),
-      columns(stages.map(x => ({ name: String(x.stage), value: x[st.metric], n: x.n, tip: `${x.stage}단계 (기록 ${x.n}건)\n${name} ${format(x[st.metric])}` })), { format, label: `단계별 ${name}` })),
+      columns(stages.map(x => ({ name: String(x.stage), value: x[st.metric], n: x.n, tip: `${x.stage}단계 (기록 ${x.n}건)\n${name} ${format(x[st.metric])}` })), { format, label: `단계별 ${name}`, color: st.metric === 'failRate' ? 'var(--fail)' : 'var(--blue)' })),
       { head: ['단계', '기록', ...Object.values(METRIC).map(m => m[0]), '시간 중앙값'], rows: stages.map(x => [x.stage, x.n, ...Object.entries(METRIC).map(([k, m]) => m[1](x[k])), time(x.medianPlay)]) }),
     card('유물을 들고 있을 때 전멸 비율', '말을 모두 잡은 판의 비율. 늦게 얻는 유물은 어려운 단계의 기록이 많아서 낮게 보일 수 있어요',
       bars(relics.map(x => ({ name: rname(x.relic), n: x.n, values: [x.clear], tip: `${rname(x.relic)}\n들고 한 판 ${x.n}개\n전멸 ${pct(x.clear)}` })), { series: [{ name: '', color: 'var(--blue)' }], max: 1, format: pct }),
@@ -241,7 +273,7 @@ function findTab(rows) {
       items.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
       showDetail(detail, r);
       if (innerWidth < 860) detail.scrollIntoView({ behavior: 'smooth' });   // 폰에서는 맵이 있는 곳으로 내려감
-    } }, h('span', {}, `${levelLabel(r.level)} `, h('small', {}, levelName(r.level))), badge(r), h('small', {}, `${r.t.slice(5, 16)} · ${time(r.play)}`), h('small', {}, `시도 ${r.tries.length}번`));
+    } }, h('span', {}, h('b', {}, `${levelLabel(r.level)} `), h('small', {}, levelName(r.level))), badge(r), h('small', {}, `${r.t.slice(5, 16)} · ${time(r.play)}`), h('small', {}, `시도 ${r.tries.length}번`));
     return b;
   });
   if (st.picked) showDetail(detail, st.picked);
