@@ -111,6 +111,34 @@ export function byDay(rows, until = '') {
   return out;
 }
 
+// 이번 방문에서 처음 깰 때까지 쓴 초. 깬 뒤에 더 놀았던 시간은 비율로 덜어 냄
+function untilClear(r) {
+  const all = sum(r.trySec), at = r.tries.indexOf('clear');
+  return at < 0 || !all ? r.play : r.play * sum(r.trySec.slice(0, at + 1)) / all;
+}
+// 스테이지를 처음부터 끝까지 깨는 데 걸리는 시간.
+// 기기마다 "처음 깰 때까지 쓴 시간"을 모두 더하고, 판마다 중앙값을 골라 테마별로 합쳐요.
+// 아직 아무도 못 깬 판은 같은 테마의 보통 값으로, 테마 기록이 없으면 다른 테마의 보통 값으로 채워요.
+export function playTime(rows, themes) {   // themes: [{ theme, levels: ['pond_1', …] }]
+  const g = groupBy(rows.filter(r => r.mode === 'stage'), r => r.level);
+  const secs = level => [...groupBy(g.get(level) || [], r => r.uid).values()].map(l => {
+    const sorted = [...l].sort((a, b) => (a.t < b.t ? -1 : 1)), first = sorted.findIndex(r => r.firstClear);
+    return first < 0 ? null : sum(sorted.slice(0, first + 1).map(untilClear));
+  }).filter(v => v !== null);
+  const out = themes.map(({ theme, levels }) => {
+    const mids = levels.map(l => median(secs(l))).filter(v => v !== null);
+    return { theme, total: levels.length, known: mids.length, mids };
+  });
+  // 튜토리얼은 훨씬 짧아서 다른 테마를 짐작하는 데 쓰지 않음
+  const usual = median(out.filter(x => x.theme !== 'tutorial').flatMap(x => x.mids));
+  for (const x of out) {
+    const fill = x.mids.length ? median(x.mids) : x.theme === 'tutorial' ? null : usual;
+    x.sec = x.known === x.total || fill !== null ? sum(x.mids) + (x.total - x.known) * (fill || 0) : null;
+  }
+  return { themes: out, known: sum(out.map(x => x.known)), total: sum(out.map(x => x.total)),
+    sec: out.every(x => x.sec !== null) ? sum(out.map(x => x.sec)) : null };
+}
+
 // 도전마다 어디까지 갔나: 같은 run_id 가운데 가장 큰 단계
 export function runDepths(rows) {
   return [...groupBy(rows.filter(r => r.run), r => r.run).values()].map(l => Math.max(...l.map(r => r.stage)));

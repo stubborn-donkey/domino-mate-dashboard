@@ -1,7 +1,7 @@
 // 화면 전체를 움직이는 곳: 로그인 화면 → 기록 받기 → 탭 다섯 개
 import { h, tip, pct, count, dec, time } from './ui.js';
 import { currentUser, signIn, signOut, loadRows, loadSample } from './data.js';
-import { summary, filterRows, groupBy, byDay, runDepths, byRelic, won, failsOf } from './stats.js';
+import { summary, filterRows, groupBy, byDay, runDepths, byRelic, playTime, won, failsOf } from './stats.js';
 import { card, bars, stacks, lineChart, columns, heatmap, empty } from './charts.js';
 import { drawBoard, parseLayout } from './board.js';
 import { errorTab } from './errors.js';
@@ -211,6 +211,7 @@ function homeTab(rows) {
   const hours = a.play >= 36000 ? Math.round(a.play / 3600) + '시간' : a.play >= 3600 ? Math.round(a.play / 360) / 10 + '시간' : Math.round(a.play / 60) + '분';
   return [
     h('div', { class: 'tiles' }, tile('pawn_water', '플레이한 기기', count(a.devices) + '대'), tile('knight_none', '플레이한 판', count(a.n) + '판'), tile('rook_elec', '플레이 시간', hours), tile('queen_fire', '밀기 성공률', a.push ? pct(1 - a.failRate) : '없음')),
+    playCard(rows),
     h('div', { class: 'glance' },
       hard.length ? h('section', { class: 'card' }, h('h2', {}, '지금 제일 막히는 판'), h('p', { class: 'note' }, enough.length ? '밀었을 때 말이 남은 비율이 가장 높은 판' : '아직 기록이 적어서 순위가 바뀔 수 있어요'), worst(hard)) : h('section', { class: 'card' }, h('h2', {}, '지금 제일 막히는 판'), h('p', { class: 'note', style: 'margin:2px 0 0' }, '아직 실패한 판이 없어요')),
       card('난이도 지도', '칸 하나가 판 하나. 밝을수록 많이 실패해요. 누르면 그 판의 기록이 열려요', heatmap(info.theme_order.map(th => ({ name: info.theme_names[th],
@@ -223,6 +224,20 @@ function homeTab(rows) {
       depth.length ? card('도전이 끝난 단계', `도전 ${count(depth.length)}번 가운데 가장 멀리 간 단계는 ${far}`, columns(reach.map((n, i) => ({ name: String(i + 1), value: n, n: 99, tip: `${i + 1}단계에서 끝남: ${n}번` })), { format: count, whole: true, half: true, label: '도전이 끝난 단계별 횟수' }),
         { head: ['단계', '끝난 도전'], rows: reach.map((n, i) => [i + 1, n]) }) : null),
   ];
+}
+
+// 다 깨는 데 걸리는 시간. 큰 숫자 하나와 테마별 막대
+function playCard(rows) {
+  const stagesOf = th => Object.keys(info.levels).filter(l => themeOf(l) === th);
+  const p = playTime(rows, info.theme_order.map(theme => ({ theme, levels: stagesOf(theme) })));
+  const about = v => (v === null ? '모름' : v < 3600 ? `${Math.max(1, Math.round(v / 60))}분` : `${Math.floor(Math.round(v / 600) / 6)}시간` + (Math.round(v / 600) % 6 ? ` ${Math.round(v / 600) % 6 * 10}분` : ''));
+  const guess = x => (x.known === x.total ? '모든 판을 기록으로 계산' : x.known ? `${x.total}판 가운데 ${x.known}판 기록` : '기록 없음, 짐작');
+  const note = p.sec === null ? '튜토리얼과 테마 판을 처음 깬 기록이 하나씩은 있어야 계산할 수 있어요'
+    : p.known === p.total ? `${p.total}판 모두 실제 기록으로 계산했어요` : `${p.total}판 가운데 ${p.known}판만 실제 기록이고, 나머지는 비슷한 판의 시간으로 짐작했어요`;
+  return card('다 깨는 데 걸리는 시간', '스테이지를 처음 깰 때까지 쓴 시간. 다시 하기는 넣고 도전 모드는 뺐어요', h('div', { class: 'playtime' },
+    h('div', {}, h('b', {}, p.sec === null ? '아직 몰라요' : `약 ${about(p.sec)}`), h('p', { class: 'note' }, note)),
+    bars(p.themes.map(x => ({ name: info.theme_names[x.theme], sub: guess(x), n: x.known === x.total ? 99 : 0, values: [x.sec], tip: `${info.theme_names[x.theme]} ${x.total}판\n약 ${about(x.sec)}\n${guess(x)}` })), { series: [{ name: '', color: 'var(--blue)' }], format: about })),
+    { head: ['테마', '걸리는 시간', '기록 있는 판', '전체 판'], rows: p.themes.map(x => [info.theme_names[x.theme], about(x.sec), x.known, x.total]) });
 }
 
 // 1등은 맵 그림과 함께 크게, 2~4등은 막대로

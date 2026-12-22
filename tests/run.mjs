@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { unpackMap } from '../js/variant.js';
-import { clean, cleanStall, stuckMove, summary, filterRows, runDepths, byDay, median, byRelic } from '../js/stats.js';
+import { clean, cleanStall, stuckMove, playTime, summary, filterRows, runDepths, byDay, median, byRelic } from '../js/stats.js';
 
 // 1) 도전 맵 풀기: 게임이 압축하기 전 내용과 완전히 같아야 함
 const plain = x => JSON.parse(JSON.stringify(x));
@@ -57,4 +57,13 @@ assert.equal(stuckMove(stall({ destination: 'levels', phase: 'levels' })), false
 assert.equal(stuckMove(stall({ destination: 'tutorial_1' })), false);
 assert.equal(filterRows([stall({})], { days: 0, ver: '0.1.36', mine: new Set() }).length, 1);
 assert.deepEqual(byDay([stall({})], '2026-12-25').map(d => d.boards), [1, 0, 0]);
+
+// 7) 플레이타임: 처음 깰 때까지만 세고(100초 + 60초의 절반), 기록 없는 판은 같은 테마 값으로 채움
+const pt = playTime([
+  doc({ level: 'pond_1', t: '2026-12-22 10:00:00+09:00', play_sec: 100, attempt_results: ['fail', 'leave'], attempt_sec: [40, 50] }),
+  doc({ level: 'pond_1', t: '2026-12-22 11:00:00+09:00', play_sec: 60, first_clear: true, attempt_results: ['clear', 'clear'], attempt_sec: [20, 20] }),
+  doc({ level: 'pond_1', t: '2026-12-22 12:00:00+09:00', play_sec: 999, attempt_results: ['clear'], attempt_sec: [900] }),
+], [{ theme: 'pond', levels: ['pond_1', 'pond_2'] }, { theme: 'lava', levels: ['lava_1'] }]);
+assert.deepEqual([pt.themes[0].sec, pt.themes[1].sec, pt.sec, pt.known, pt.total], [260, 130, 390, 1, 3]);
+assert.equal(playTime([], [{ theme: 'tutorial', levels: ['tutorial_1'] }]).sec, null);
 console.log('모두 통과');

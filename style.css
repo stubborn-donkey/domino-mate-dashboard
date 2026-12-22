@@ -66,6 +66,11 @@ button:disabled { opacity: .45; cursor: default; }
 .tile b { display: block; font: 400 24px/1.2 var(--pixel); color: var(--ink); white-space: nowrap; }
 .tile span { color: var(--quiet); font-size: 13px; }
 
+/* 다 깨는 데 걸리는 시간 */
+.playtime { display: grid; gap: 14px 24px; align-items: center; }
+.playtime b { font: 400 36px/1.2 var(--pixel); }
+@media (min-width: 860px) { .playtime { grid-template-columns: 1fr 2fr; } }
+
 /* 지금 제일 막히는 판 */
 .worst { display: grid; gap: 14px; }
 .worst .big { display: grid; gap: 10px; text-align: left; padding: 0; border: 0; background: none; font: inherit; }
