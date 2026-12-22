@@ -16,7 +16,7 @@ const FIRST = innerWidth < 860 ? 12 : 40;   // 목록에 처음 보여 줄 개�
 const st = {
   rows: [], sample: false, tab: 'home', theme: 'tutorial', metric: 'failRate', chart: 0, filterOpen: false,
   filter: { days: 0, ver: '', os: '', extra: false, hideMine: false, mine: new Set(readMine()) },
-  find: { mode: '', level: '', result: '' }, picked: null, layout: 'failed', shown: FIRST,
+  find: { mode: '', level: '', result: '', uid: '' }, picked: null, layout: 'failed', shown: FIRST,
 };
 let maps = {}, mapVers = [], info = null;   // info = 가장 새 버전의 맵·이름표
 
@@ -154,7 +154,7 @@ function filters() {
 
 // 막대를 누르면 그 판의 기록만 모아 보기
 function goFind(mode, level) {
-  st.find = { mode, level, result: '' }; st.picked = null; st.shown = FIRST; st.tab = 'find';
+  st.find = { mode, level, result: '', uid: '' }; st.picked = null; st.shown = FIRST; st.tab = 'find';
   draw(); scrollTo(0, 0);
 }
 const themeOf = level => level.split('_')[0];
@@ -257,13 +257,18 @@ function challengeTab(rows) {
   ];
 }
 
+// 기기 이름표. 긴 번호 대신 앞 네 글자만 보여 주고, 내 기기로 표시한 것은 "내 기기"를 붙임
+const deviceName = uid => (st.filter.mine.has(uid) ? '내 기기 ' : '기기 ') + (uid.startsWith('sample-device-') ? uid.slice(-2) : uid.slice(0, 4) || '모름');
+
 // ----- 탭 4: 판 찾기와 맵 재현 -----
 function findTab(rows) {
   const q = st.find;
   const inMode = rows.filter(r => !q.mode || r.mode === q.mode);
   const levels = [...new Set(inMode.map(r => r.level))].sort((a, b) => order(a) - order(b) || a.localeCompare(b, 'en', { numeric: true }));
   if (q.level && !levels.includes(q.level)) levels.unshift(q.level);
-  const list = inMode.filter(r => (!q.level || r.level === q.level) && (!q.result || (q.result === 'clear' ? won(r) : q.result === 'failed' ? r.failed.length > 0 : !won(r))));
+  const people = [...groupBy(rows, r => r.uid)].sort((a, b) => st.filter.mine.has(b[0]) - st.filter.mine.has(a[0]) || b[1].length - a[1].length);
+  if (q.uid && !people.some(p => p[0] === q.uid)) people.unshift([q.uid, []]);
+  const list = inMode.filter(r => (!q.uid || r.uid === q.uid) && (!q.level || r.level === q.level) && (!q.result || (q.result === 'clear' ? won(r) : q.result === 'failed' ? r.failed.length > 0 : !won(r))));
   if (!list.includes(st.picked)) st.picked = null;
   const reset = () => { st.shown = FIRST; st.picked = null; };
   const detail = h('div', { class: 'detail' });
@@ -273,7 +278,7 @@ function findTab(rows) {
       items.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
       showDetail(detail, r);
       if (innerWidth < 860) detail.scrollIntoView({ behavior: 'smooth' });   // 폰에서는 맵이 있는 곳으로 내려감
-    } }, h('span', {}, h('b', {}, `${levelLabel(r.level)} `), h('small', {}, levelName(r.level))), badge(r), h('small', {}, `${r.t.slice(5, 16)} · ${time(r.play)}`), h('small', {}, `시도 ${r.tries.length}번`));
+    } }, h('span', {}, h('b', {}, `${levelLabel(r.level)} `), h('small', {}, levelName(r.level))), badge(r), h('small', {}, `${r.t.slice(5, 16)} · ${time(r.play)}`), h('small', {}, deviceName(r.uid)));
     return b;
   });
   if (st.picked) showDetail(detail, st.picked);
@@ -282,7 +287,8 @@ function findTab(rows) {
     h('div', { class: 'row', style: 'margin-bottom:12px' },
       select('모드', q.mode, [['', '모든 모드'], ['stage', '스테이지'], ['challenge', '도전']], v => { q.mode = v; q.level = ''; reset(); }),
       select('판', q.level, [['', '모든 판'], ...levels.map(l => [l, `${levelLabel(l)} ${levelName(l)}`.trim()])], v => { q.level = v; reset(); }),
-      select('결과', q.result, [['', '모든 결과'], ['failed', '실패 배치가 있는 판'], ['never', '끝내 못 깬 판'], ['clear', '깬 판']], v => { q.result = v; reset(); })),
+      select('결과', q.result, [['', '모든 결과'], ['failed', '실패 배치가 있는 판'], ['never', '끝내 못 깬 판'], ['clear', '깬 판']], v => { q.result = v; reset(); }),
+      select('기기', q.uid, [['', '모든 기기'], ...people.map(([uid, l]) => [uid, `${deviceName(uid)} (${l.length}판)`])], v => { q.uid = v; reset(); })),
     h('p', { class: 'note', style: 'margin-bottom:8px' }, `기록 ${count(list.length)}건, 최근 것부터`),
     h('div', { class: 'find' },
       h('div', { class: 'list' }, items, list.length > st.shown ? h('button', { onclick: () => { st.shown += 40; draw(); } }, '더 보기') : null), detail),
@@ -299,13 +305,14 @@ async function showDetail(box, r) {
   const fact = (k, v) => h('div', {}, h('span', {}, k), v);
   box.replaceChildren(h('section', { class: 'card' },
     h('h2', {}, `${levelLabel(r.level)} ${levelName(r.level)}`),
-    h('p', { class: 'note' }, `${r.t.slice(0, 16)} 시작, 버전 ${r.ver}, ${r.os}`),
+    h('p', { class: 'note' }, `${r.t.slice(0, 16)} 시작, ${deviceName(r.uid)}, ${r.os}, 버전 ${r.ver}`),
     h('div', { class: 'chips' }, chips), area,
     h('div', { class: 'facts' }, fact('플레이 시간', time(r.play)), fact('실패', `${failsOf(r)}번`), fact('처음 민 때', r.firstPush < 0 ? '안 밀었음' : time(r.firstPush)), fact('말', `${r.enemies}개 가운데 ${r.remaining}개 남음`),
       r.mode === 'stage' ? fact('별', `${r.stars}개`) : [fact('체력', r.hp.join(' → ') || '모름'), fact('뽑기 / 힌트', `${r.draws}번 / ${r.hints}번`), fact('유물', r.relics.map(k => info.relics[k] || k).join(', ') || '없음'), r.score === null ? null : fact('최종 점수', count(r.score))]),
     h('h2', {}, '시도 순서'),
     h('div', { class: 'tries' }, r.tries.slice(0, 60).map((x, i) => tip(h('span', { class: 'badge ' + x, tabindex: 0 }, `${i + 1}. ${RESULT[x]}`), `${time(r.trySec[i] ?? null)}` + (r.tryLeft[i] >= 0 ? `\n남은 말 ${r.tryLeft[i]}개` : '')))),
-    h('button', { onclick: () => { mine ? st.filter.mine.delete(r.uid) : st.filter.mine.add(r.uid); saveMine(); draw(); } }, mine ? '내 기기 표시 지우기' : '이 기기를 내 기기로 표시')));
+    h('div', { class: 'row' }, h('button', { onclick: () => { st.find = { mode: '', level: '', result: '', uid: r.uid }; st.picked = null; st.shown = FIRST; draw(); scrollTo(0, 0); } }, '이 기기 기록 모두 보기'),
+    h('button', { onclick: () => { mine ? st.filter.mine.delete(r.uid) : st.filter.mine.add(r.uid); saveMine(); draw(); } }, mine ? '내 기기 표시 지우기' : '이 기기를 내 기기로 표시'))));
   try {
     const board = r.mode === 'challenge' ? (await unpackMap(r.map)).board : await stageBoard(r);
     const layout = parseLayout(lists[st.layout], board);
