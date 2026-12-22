@@ -1,0 +1,289 @@
+// 화면 전체를 움직이는 곳: 로그인 화면 → 기록 받기 → 탭 네 개
+import { h, tip, pct, count, dec, time } from './ui.js';
+import { currentUser, signIn, signOut, loadRows, loadSample } from './data.js';
+import { summary, filterRows, groupBy, byDay, runDepths, byRelic, won, failsOf } from './stats.js';
+import { card, bars, stacks, lineChart, columns, empty } from './charts.js';
+import { drawBoard, parseLayout } from './board.js';
+import { unpackMap } from './variant.js';
+
+const main = document.getElementById('main'), account = document.getElementById('account');
+const RESULT = { clear: '깸', fail: '실패', giveup: '안 밀고 끝냄', leave: '나감', unknown: '모름' };
+const LAYOUT = { failed: '마지막 실패', last: '마지막', first: '처음' };
+const MINE = 'domino-mate-my-devices';
+const FIRST = innerWidth < 860 ? 12 : 40;   // 목록에 처음 보여 줄 개수 (폰은 적게)
+
+// 지금 화면 상태. 이 값을 바꾸고 draw() 를 부르면 화면이 새로 그려져요.
+const st = {
+  rows: [], sample: false, tab: 'home', theme: 'tutorial', metric: 'failRate',
+  filter: { days: 0, ver: '', os: '', extra: false, hideMine: false, mine: new Set(readMine()) },
+  find: { mode: '', level: '', result: '' }, picked: null, layout: 'failed', shown: FIRST,
+};
+let maps = {}, mapVers = [], info = null;   // info = 가장 새 버전의 맵·이름표
+
+function readMine() { try { return JSON.parse(localStorage.getItem(MINE)) || []; } catch { return []; } }
+function saveMine() { try { localStorage.setItem(MINE, JSON.stringify([...st.filter.mine])); } catch { /* 저장이 막힌 브라우저 */ } }
+
+// ----- 시작 -----
+start();
+async function start() {
+  try {
+    mapVers = await (await fetch('maps/index.json')).json();
+    info = await stageFile(mapVers[mapVers.length - 1]);
+  } catch { return message('맵 파일을 불러오지 못했어요', '인터넷 연결을 확인하고 새로고침해 주세요.'); }
+  if (location.hash === '#sample') return openSample();
+  try {
+    const user = await currentUser();
+    if (user) return openReal(user);
+  } catch { /* 로그인 확인이 안 되면 로그인 화면부터 */ }
+  loginScreen();
+}
+
+// 버전별 스테이지 맵. 목록에서 "기록 버전과 같거나 바로 앞" 파일을 골라요.
+async function stageFile(ver) {
+  if (!maps[ver]) maps[ver] = await (await fetch(`maps/${ver}.json`)).json();
+  return maps[ver];
+}
+function mapVersionFor(ver) {
+  const n = v => Number(v.split('.')[2]) || 0;
+  return [...mapVers].reverse().find(v => n(v) <= n(ver)) || mapVers[0];
+}
+
+function message(title, text, ...more) {
+  main.replaceChildren(h('section', { class: 'card login' }, h('h2', {}, title), h('p', {}, text), ...more));
+}
+
+function loginScreen(error) {
+  account.replaceChildren();
+  const go = h('button', { class: 'main', onclick: async () => {
+    go.disabled = true;
+    try { await openReal(await signIn()); } catch (e) { loginScreen(loginError(e)); }
+  } }, '구글로 로그인');
+  message('기록은 주인만 볼 수 있어요', '게임 주인의 구글 계정으로 로그인하면 플레이 기록이 열려요.',
+    error ? h('p', { class: 'banner', role: 'alert' }, error) : null,
+    h('div', { class: 'row' }, go, h('button', { onclick: openSample }, '가짜 기록으로 둘러보기')));
+}
+function loginError(e) {
+  const code = (e && e.code) || '';
+  if (code.includes('popup-closed') || code.includes('cancelled')) return '로그인 창이 닫혔어요. 다시 눌러 주세요.';
+  if (code.includes('popup-blocked')) return '브라우저가 로그인 창을 막았어요. 팝업을 허용하고 다시 눌러 주세요.';
+  if (code.includes('unauthorized-domain')) return `Firebase 콘솔 > Authentication > 설정 > 승인된 도메인에 ${location.hostname} 을 추가해 주세요.`;
+  if (code.includes('operation-not-allowed') || code.includes('configuration-not-found')) return 'Firebase 콘솔 > Authentication 에서 Google 로그인을 켜 주세요.';
+  return '로그인하지 못했어요. ' + code;
+}
+
+async function openSample() {
+  message('가짜 기록을 불러오는 중', '잠시만 기다려 주세요.');
+  try { st.rows = await loadSample(); } catch { return message('가짜 기록을 불러오지 못했어요', '새로고침해 주세요.'); }
+  st.sample = true; st.picked = null;
+  account.replaceChildren(h('button', { onclick: () => { location.hash = ''; loginScreen(); } }, '로그인 화면으로'));
+  draw();
+}
+
+async function openReal(user, full = false) {
+  st.sample = false; st.picked = null;
+  message('기록을 받는 중', '처음에는 조금 걸릴 수 있어요.', h('p', { class: 'note', id: 'got' }));
+  account.replaceChildren(h('div', { class: 'row' },
+    h('button', { onclick: () => openReal(user) }, '새로 받기'),
+    h('button', { onclick: () => openReal(user, true) }, '전체 다시 받기'),
+    h('button', { onclick: async () => { await signOut(); st.rows = []; loginScreen(); } }, '로그아웃')));
+  try {
+    st.rows = await loadRows({ full, onProgress: n => { const el = document.getElementById('got'); if (el) el.textContent = `${count(n)}건 받음`; } });
+    draw();
+  } catch (e) {
+    if (e && e.code === 'permission-denied') return rulesHelp(user);
+    message('기록을 받지 못했어요', '인터넷 연결을 확인하고 "새로 받기"를 눌러 주세요. ' + ((e && e.code) || ''));
+  }
+}
+
+// 로그인은 됐는데 읽기 규칙이 아직 없을 때: 붙여 넣을 규칙을 만들어서 보여 줌
+function rulesHelp(user) {
+  const rule = `rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /events/{id} {
+      allow create: if request.resource.data.keys().hasAll(['name', 'uid', 't'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() < 40
+        && request.resource.data.size() < 60;
+      allow read: if request.auth != null && request.auth.uid == '${user.uid}';
+      allow update, delete: if false;
+    }
+  }
+}`;
+  const copy = h('button', { class: 'main', onclick: async () => {
+    try { await navigator.clipboard.writeText(rule); copy.textContent = '복사했어요'; } catch { copy.textContent = '아래 글을 직접 복사해 주세요'; }
+  } }, '규칙 복사');
+  main.replaceChildren(h('section', { class: 'card' }, h('h2', {}, '마지막 설정 하나가 남았어요'),
+    h('p', {}, '로그인은 됐지만, 이 계정이 기록을 읽어도 된다는 규칙이 아직 없어요. 게임 주인이라면 아래 규칙을 Firebase 콘솔 > Firestore Database > 규칙에 통째로 붙여 넣고 게시해 주세요. 1분쯤 뒤에 위쪽 "새로 받기"를 누르면 열려요.'),
+    h('div', { class: 'row', style: 'margin:12px 0' }, copy, h('a', { href: 'https://console.firebase.google.com/project/domino-mate/firestore/rules', target: '_blank', rel: 'noopener' }, 'Firebase 규칙 화면 열기')),
+    h('pre', {}, rule)));
+}
+
+// ----- 화면 틀 -----
+function draw() {
+  document.getElementById('tip').hidden = true;
+  const rows = filterRows(st.rows, st.filter);
+  const tabs = { home: ['한눈에', homeTab], stage: ['스테이지', stageTab], challenge: ['도전', challengeTab], find: ['판 찾기', findTab] };
+  main.replaceChildren(
+    st.sample ? h('p', { class: 'banner' }, '지금 보이는 숫자는 화면 시험용 가짜 기록이에요. 실제 플레이 결과가 아니에요.') : '',
+    h('div', { class: 'tabs', role: 'tablist' }, Object.entries(tabs).map(([k, [name]]) =>
+      h('button', { role: 'tab', 'aria-selected': String(st.tab === k), onclick: () => { st.tab = k; draw(); } }, name))),
+    filters(), h('div', {}, tabs[st.tab][1](rows)));
+}
+
+function select(label, value, options, onchange) {
+  const el = h('select', { 'aria-label': label, onchange: () => { onchange(el.value); draw(); } }, options.map(([v, name]) => h('option', { value: v, selected: v === value }, name)));
+  return el;
+}
+function check(label, on, onchange) {
+  const box = h('input', { type: 'checkbox', checked: on, onchange: () => { onchange(box.checked); draw(); } });
+  return h('label', {}, box, label);
+}
+function filters() {
+  const f = st.filter, all = k => [...new Set(st.rows.map(r => r[k]))].sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+  return h('div', { class: 'row filters' },
+    select('기간', String(f.days), [['0', '전체 기간'], ['7', '최근 7일'], ['30', '최근 30일']], v => { f.days = Number(v); }),
+    select('게임 버전', f.ver, [['', '모든 버전'], ...all('ver').map(v => [v, v])], v => { f.ver = v; }),
+    select('실행 환경', f.os, [['', '모든 환경'], ...all('os').map(v => [v, v])], v => { f.os = v; }),
+    f.mine.size ? check('내 기기 빼기', f.hideMine, v => { f.hideMine = v; }) : null,
+    check('개발자 모드·연습 포함', f.extra, v => { f.extra = v; }));
+}
+
+// 막대를 누르면 그 판의 기록만 모아 보기
+function goFind(mode, level) {
+  st.find = { mode, level, result: '' }; st.picked = null; st.shown = FIRST; st.tab = 'find';
+  draw(); scrollTo(0, 0);
+}
+const themeOf = level => level.split('_')[0];
+const levelName = level => (info.levels[level] ? info.levels[level].name : '');
+const levelLabel = level => (level[0] === 'c' && !level.includes('_') ? `도전 ${level.slice(1)}단계` : `${info.theme_names[themeOf(level)] || themeOf(level)} ${level.split('_')[1]}`);
+
+// ----- 탭 1: 한눈에 -----
+function homeTab(rows) {
+  if (!rows.length) return empty();
+  const a = summary(rows), days = byDay(rows);
+  const hard = [...groupBy(rows.filter(r => r.mode === 'stage'), r => r.level)].map(([level, list]) => ({ level, ...summary(list) }))
+    .filter(x => x.push >= 5).sort((x, y) => y.failRate - x.failRate).slice(0, 10);
+  return [
+    h('div', { class: 'tiles' }, [['기기', count(a.devices)], ['판', count(a.n)], ['플레이 시간', time(a.play)], ['밀기 성공률', a.push ? pct(1 - a.failRate) : '기록 없음']]
+      .map(([k, v]) => h('div', { class: 'tile' }, h('span', {}, k), h('b', {}, v)))),
+    card('날짜별 플레이한 판', '한국 시각 기준, 판을 시작한 날', lineChart(days.map(d => ({ name: d.day.slice(5).replace('-', '/'), value: d.boards, tip: `${d.day}\n판 ${count(d.boards)}개\n기기 ${count(d.devices)}대` })), { format: count, label: '날짜별 플레이한 판 수' }),
+      { head: ['날짜', '판', '기기'], rows: days.map(d => [d.day, d.boards, d.devices]) }),
+    card('가장 많이 실패한 스테이지 10', '민 횟수 가운데 말이 남은 비율. 5번 이상 민 판만 셈. 누르면 기록을 볼 수 있어요', levelBars(hard, 'failRate', pct, 1), levelTable(hard)),
+  ];
+}
+
+function levelBars(list, key, format, max) {
+  return bars(list.map(x => ({ level: x.level, name: levelLabel(x.level), sub: levelName(x.level), n: x.n, values: [x[key]], tip: levelTip(x) })),
+    { series: [{ name: '', color: 'var(--blue)' }], max, format, onPick: r => goFind('stage', r.level) });
+}
+const levelTip = x => `${levelLabel(x.level)} ${levelName(x.level)}\n기록 ${count(x.n)}건 (기기 ${count(x.devices)}대)\n밀기 ${count(x.push)}번 가운데 실패 ${count(x.fail)}번\n플레이 시간 중앙값 ${time(x.medianPlay)}\n못 깨고 나감 ${pct(x.quitRate)}`;
+const levelTable = list => ({ head: ['판', '이름', '기록', '기기', '깬 기기', '밀기', '실패율', '시간 중앙값', '못 깨고 나감'],
+  rows: list.map(x => [levelLabel(x.level), levelName(x.level), x.n, x.devices, x.clearedDevices, x.push, pct(x.failRate), time(x.medianPlay), pct(x.quitRate)]) });
+
+// ----- 탭 2: 스테이지 -----
+function stageTab(rows) {
+  const g = groupBy(rows.filter(r => r.mode === 'stage' && themeOf(r.level) === st.theme), r => r.level);
+  const list = [...g].map(([level, l]) => ({ level, ...summary(l) })).sort((a, b) => a.level.localeCompare(b.level, 'en', { numeric: true }));
+  const pick = r => goFind('stage', r.level), one = x => ({ level: x.level, name: levelLabel(x.level), sub: levelName(x.level), n: x.n });
+  const starSeries = [0, 1, 2, 3].map(n => ({ name: `별 ${n}개`, color: `var(--star${n})` }));
+  return [
+    h('div', { class: 'chips', style: 'margin-bottom:16px' }, info.theme_order.map(t => h('button', { 'aria-pressed': String(st.theme === t), onclick: () => { st.theme = t; draw(); } }, info.theme_names[t]))),
+    h('p', { class: 'note', style: 'margin-bottom:12px' }, '막대를 누르면 그 판의 기록으로 넘어가요. 기록이 5건보다 적은 판은 흐리게 보여요.'),
+    h('div', { class: 'grid2' },
+      card('밀기 실패율', '민 횟수 가운데 말이 남은 비율', levelBars(list, 'failRate', pct, 1), levelTable(list)),
+      card('플레이 시간', '한 번 들어와서 쓴 시간의 중앙값', levelBars(list, 'medianPlay', time)),
+      card('어디서 그만두나', '해 본 기기와 깬 기기의 수', bars(list.map(x => ({ ...one(x), values: [x.devices, x.clearedDevices], tip: `${levelTip(x)}\n해 본 기기 ${x.devices}대, 깬 기기 ${x.clearedDevices}대` })),
+        { series: [{ name: '해 본 기기', color: 'var(--orange)' }, { name: '깬 기기', color: 'var(--blue)' }], format: count, onPick: pick })),
+      card('받은 별', '깬 기기마다 가장 많이 받은 별의 비율', stacks(list.filter(x => x.clearedDevices).map(x => ({ ...one(x), n: x.clearedDevices, values: x.stars, tip: `${levelLabel(x.level)} ${levelName(x.level)}\n` + x.stars.map((n, i) => `별 ${i}개: ${n}대`).join('\n') })), { series: starSeries, onPick: pick }),
+        { head: ['판', '별 0개', '별 1개', '별 2개', '별 3개'], rows: list.map(x => [levelLabel(x.level), ...x.stars]) })),
+  ];
+}
+
+// ----- 탭 3: 도전 -----
+const METRIC = {
+  failRate: ['밀기 실패율', pct], hpLoss: ['잃은 체력', dec], retries: ['다시 하기', dec], draws: ['캡슐 뽑기', dec], hints: ['힌트', dec],
+};
+function challengeTab(rows) {
+  const list = rows.filter(r => r.mode === 'challenge');
+  if (!list.length) return empty();
+  const depth = runDepths(list), far = Math.max(1, ...depth);
+  const reach = Array.from({ length: far }, (_, i) => ({ stage: i + 1, n: depth.filter(d => d === i + 1).length }));
+  const stages = [...groupBy(list, r => r.stage)].sort((a, b) => a[0] - b[0]).map(([stage, l]) => ({ stage, ...summary(l) }));
+  const [name, format] = METRIC[st.metric], relics = byRelic(list), rname = k => info.relics[k] || k;
+  return [
+    card('도전이 끝난 단계', `도전 ${count(depth.length)}번이 각각 어디까지 갔는지. 9단계마다 킹이 나와요. 진행 중인 도전은 아직 안 보여요`,
+      columns(reach.map(x => ({ name: String(x.stage), value: x.n, n: 99, tip: `${x.stage}단계에서 끝남: ${x.n}번` })), { format: count, whole: true, label: '도전이 끝난 단계별 횟수' }),
+      { head: ['단계', '끝난 도전'], rows: reach.map(x => [x.stage, x.n]) }),
+    card('단계별로 보기', st.metric === 'failRate' ? '민 횟수 가운데 말이 남은 비율' : `판 하나에서 ${name} 평균`, h('div', {},
+      h('div', { class: 'chips', style: 'margin-bottom:12px' }, Object.entries(METRIC).map(([k, [n]]) => h('button', { 'aria-pressed': String(st.metric === k), onclick: () => { st.metric = k; draw(); } }, n))),
+      columns(stages.map(x => ({ name: String(x.stage), value: x[st.metric], n: x.n, tip: `${x.stage}단계 (기록 ${x.n}건)\n${name} ${format(x[st.metric])}` })), { format, label: `단계별 ${name}` })),
+      { head: ['단계', '기록', ...Object.values(METRIC).map(m => m[0]), '시간 중앙값'], rows: stages.map(x => [x.stage, x.n, ...Object.entries(METRIC).map(([k, m]) => m[1](x[k])), time(x.medianPlay)]) }),
+    card('유물을 들고 있을 때 전멸 비율', '말을 모두 잡은 판의 비율. 늦게 얻는 유물은 어려운 단계의 기록이 많아서 낮게 보일 수 있어요',
+      bars(relics.map(x => ({ name: rname(x.relic), n: x.n, values: [x.clear], tip: `${rname(x.relic)}\n들고 한 판 ${x.n}개\n전멸 ${pct(x.clear)}` })), { series: [{ name: '', color: 'var(--blue)' }], max: 1, format: pct }),
+      { head: ['유물', '판', '전멸'], rows: relics.map(x => [rname(x.relic), x.n, pct(x.clear)]) }),
+  ];
+}
+
+// ----- 탭 4: 판 찾기와 맵 재현 -----
+function findTab(rows) {
+  const q = st.find;
+  const inMode = rows.filter(r => !q.mode || r.mode === q.mode);
+  const levels = [...new Set(inMode.map(r => r.level))].sort((a, b) => order(a) - order(b) || a.localeCompare(b, 'en', { numeric: true }));
+  if (q.level && !levels.includes(q.level)) levels.unshift(q.level);
+  const list = inMode.filter(r => (!q.level || r.level === q.level) && (!q.result || (q.result === 'clear' ? won(r) : q.result === 'failed' ? r.failed.length > 0 : !won(r))));
+  if (!list.includes(st.picked)) st.picked = null;
+  const reset = () => { st.shown = FIRST; st.picked = null; };
+  const detail = h('div', { class: 'detail' });
+  const items = list.slice(0, st.shown).map(r => {
+    const b = h('button', { class: 'item', 'aria-pressed': String(r === st.picked), onclick: () => {
+      st.picked = r; st.layout = r.failed.length ? 'failed' : 'last';
+      items.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+      showDetail(detail, r);
+      if (innerWidth < 860) detail.scrollIntoView({ behavior: 'smooth' });   // 폰에서는 맵이 있는 곳으로 내려감
+    } }, h('span', {}, `${levelLabel(r.level)} `, h('small', {}, levelName(r.level))), badge(r), h('small', {}, `${r.t.slice(5, 16)} · ${time(r.play)}`), h('small', {}, `시도 ${r.tries.length}번`));
+    return b;
+  });
+  if (st.picked) showDetail(detail, st.picked);
+  else detail.append(h('section', { class: 'card' }, h('p', { class: 'note', style: 'margin:0' }, '목록에서 기록을 고르면 그 판의 맵과 놓은 도미노를 볼 수 있어요.')));
+  return [
+    h('div', { class: 'row', style: 'margin-bottom:12px' },
+      select('모드', q.mode, [['', '모든 모드'], ['stage', '스테이지'], ['challenge', '도전']], v => { q.mode = v; q.level = ''; reset(); }),
+      select('판', q.level, [['', '모든 판'], ...levels.map(l => [l, `${levelLabel(l)} ${levelName(l)}`.trim()])], v => { q.level = v; reset(); }),
+      select('결과', q.result, [['', '모든 결과'], ['failed', '실패 배치가 있는 판'], ['never', '끝내 못 깬 판'], ['clear', '깬 판']], v => { q.result = v; reset(); })),
+    h('p', { class: 'note', style: 'margin-bottom:8px' }, `기록 ${count(list.length)}건, 최근 것부터`),
+    h('div', { class: 'find' },
+      h('div', { class: 'list' }, items, list.length > st.shown ? h('button', { onclick: () => { st.shown += 40; draw(); } }, '더 보기') : null), detail),
+  ];
+}
+const order = level => { const i = info.theme_order.indexOf(themeOf(level)); return i < 0 ? 99 : i; };
+const badge = r => h('span', { class: 'badge ' + (won(r) ? 'clear' : r.tries.includes('fail') ? 'fail' : '') }, won(r) ? '깸' : r.tries.includes('fail') ? '못 깸' : RESULT[r.result]);
+
+async function showDetail(box, r) {
+  const area = h('div', {}, h('p', { class: 'note' }, '맵을 그리는 중'));
+  const lists = { failed: r.failed, last: r.last, first: r.first };
+  const chips = Object.entries(LAYOUT).map(([k, n]) => h('button', { disabled: k === 'failed' && !r.failed.length, 'aria-pressed': String(st.layout === k), onclick: () => { st.layout = k; showDetail(box, r); } }, n + ' 배치'));
+  const mine = st.filter.mine.has(r.uid);
+  const fact = (k, v) => h('div', {}, h('span', {}, k), v);
+  box.replaceChildren(h('section', { class: 'card' },
+    h('h2', {}, `${levelLabel(r.level)} ${levelName(r.level)}`),
+    h('p', { class: 'note' }, `${r.t.slice(0, 16)} 시작, 버전 ${r.ver}, ${r.os}`),
+    h('div', { class: 'chips' }, chips), area,
+    h('div', { class: 'facts' }, fact('플레이 시간', time(r.play)), fact('실패', `${failsOf(r)}번`), fact('처음 민 때', r.firstPush < 0 ? '안 밀었음' : time(r.firstPush)), fact('말', `${r.enemies}개 가운데 ${r.remaining}개 남음`),
+      r.mode === 'stage' ? fact('별', `${r.stars}개`) : [fact('체력', r.hp.join(' → ') || '모름'), fact('뽑기 / 힌트', `${r.draws}번 / ${r.hints}번`), fact('유물', r.relics.map(k => info.relics[k] || k).join(', ') || '없음'), r.score === null ? null : fact('최종 점수', count(r.score))]),
+    h('h2', {}, '시도 순서'),
+    h('div', { class: 'tries' }, r.tries.slice(0, 60).map((x, i) => tip(h('span', { class: 'badge ' + x, tabindex: 0 }, `${i + 1}. ${RESULT[x]}`), `${time(r.trySec[i] ?? null)}` + (r.tryLeft[i] >= 0 ? `\n남은 말 ${r.tryLeft[i]}개` : '')))),
+    h('button', { onclick: () => { mine ? st.filter.mine.delete(r.uid) : st.filter.mine.add(r.uid); saveMine(); draw(); } }, mine ? '내 기기 표시 지우기' : '이 기기를 내 기기로 표시')));
+  try {
+    const board = r.mode === 'challenge' ? (await unpackMap(r.map)).board : await stageBoard(r);
+    const layout = parseLayout(lists[st.layout], board);
+    area.replaceChildren(drawBoard(board, layout, info.foes), layout.length ? '' : h('p', { class: 'note', style: 'margin-top:8px' }, '이 배치에는 놓은 도미노가 없어요.'));
+  } catch (e) {
+    area.replaceChildren(h('p', { class: 'banner' }, '이 기록의 맵을 그리지 못했어요. ' + (e.message || '')));
+  }
+}
+async function stageBoard(r) {
+  const lv = (await stageFile(mapVersionFor(r.ver))).levels[r.level];
+  if (!lv) throw new Error('이 버전의 맵 파일에 없는 판이에요');
+  return lv.board;
+}

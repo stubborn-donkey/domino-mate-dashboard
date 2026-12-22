@@ -1,0 +1,96 @@
+// 기록 가져오기: 구글 로그인 → Firestore에서 읽기 → 브라우저에 저장
+//
+// 아래 설정값은 비밀이 아니에요. 게임 안에도 그대로 들어 있는 "주소" 같은 값이에요.
+// 기록을 지키는 건 Firestore 규칙이에요. 주인 계정으로 로그인해야만 읽기가 허락돼요.
+import { clean, dayString } from './stats.js';
+
+const CONFIG = {
+  apiKey: 'AIzaSyCL-rmA5TNgBJXbXhBYFhfyZJyUbN4Ghgc',
+  authDomain: 'domino-mate.firebaseapp.com',
+  projectId: 'domino-mate',
+};
+const PAGE = 1000;        // 한 번에 받는 기록 수
+const RECENT_DAYS = 14;   // 두 번째부터는 최근 14일 치만 다시 받음
+
+let fb, app, auth;
+
+// Firebase 도구는 커서, 필요할 때 처음 한 번만 불러와요
+async function firebase() {
+  if (!fb) {
+    fb = await import('../vendor/firebase-13.5.1.js');
+    app = fb.initializeApp(CONFIG);
+    auth = fb.getAuth(app);
+  }
+  return fb;
+}
+
+// 전에 로그인한 적이 있으면 그 계정을, 없으면 null 을 돌려줌
+export async function currentUser() {
+  await firebase();
+  return new Promise(done => { const stop = fb.onAuthStateChanged(auth, u => { stop(); done(u); }); });
+}
+export async function signIn() {
+  await firebase();
+  return (await fb.signInWithPopup(auth, new fb.GoogleAuthProvider())).user;
+}
+export async function signOut() {
+  await firebase();
+  await fb.signOut(auth);
+  await store('readwrite', s => s.clear());
+}
+
+// 기록 받기. full 이 참이면 처음부터 전부 다시 받아요.
+export async function loadRows({ full = false, onProgress = () => {} } = {}) {
+  await firebase();
+  const old = full ? [] : (await store('readonly', s => s.getAll())) || [];
+  // 판 시작 시각(t)은 "2026-12-22 23:26:50+09:00" 같은 글자라서 글자 순서 = 시간 순서예요.
+  // 옛 기록은 t가 숫자라 이 조건에 자동으로 안 걸려요.
+  const from = old.length ? dayString(Date.now() - RECENT_DAYS * 86400000) : '2026';
+  const events = fb.collection(fb.getFirestore(app), 'events');
+  const fresh = [];
+  let after = null;
+  for (;;) {
+    const parts = [fb.where('t', '>=', from), fb.orderBy('t'), fb.limit(PAGE)];
+    if (after) parts.splice(2, 0, fb.startAfter(after));
+    const snap = await fb.getDocs(fb.query(events, ...parts));
+    snap.forEach(d => fresh.push({ id: d.id, data: d.data() }));
+    onProgress(fresh.length);
+    if (snap.docs.length < PAGE) break;
+    after = snap.docs[snap.docs.length - 1];
+  }
+  if (full) await store('readwrite', s => s.clear());
+  await store('readwrite', s => { for (const x of fresh) s.put(x); });
+  const all = new Map(old.map(x => [x.id, x]));
+  for (const x of fresh) all.set(x.id, x);
+  return tidy([...all.values()]);
+}
+
+// 시험용 가짜 기록
+export async function loadSample() {
+  const { packs, rows } = await (await fetch('sample/sample.json')).json();
+  // 가짜 기록의 날짜는 "며칠 전" 으로 적혀 있어서 오늘 기준으로 바꿔 줌
+  return tidy(rows.map((r, i) => ({
+    id: 'sample' + i,
+    data: { ...r, name: 'board', schema: 2, t: `${dayString(Date.now() - r.ago * 86400000)} ${r.clock}+09:00`, map: packs[r.pack] || null },
+  })));
+}
+
+function tidy(list) {
+  return list.map(x => clean(x.id, x.data)).filter(Boolean).sort((a, b) => (a.t < b.t ? 1 : -1));
+}
+
+// 브라우저 안의 작은 저장소(IndexedDB) 쓰기. 막혀 있으면 저장 없이 그냥 넘어가요.
+function store(mode, work) {
+  return new Promise(done => {
+    let open;
+    try { open = indexedDB.open('domino-mate-dashboard', 1); } catch { return done(null); }
+    open.onupgradeneeded = () => open.result.createObjectStore('events', { keyPath: 'id' });
+    open.onerror = () => done(null);
+    open.onsuccess = () => {
+      const db = open.result, tx = db.transaction('events', mode);
+      const req = work(tx.objectStore('events'));
+      tx.oncomplete = () => { db.close(); done(req ? req.result : null); };
+      tx.onerror = tx.onabort = () => { db.close(); done(null); };
+    };
+  });
+}
