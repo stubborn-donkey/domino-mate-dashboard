@@ -52,6 +52,10 @@ function domino(d, fixed) {
   return s('g', {}, arrows, s('rect', { x: cx - 5, y: cy - 14, width: 10, height: 28, rx: 2, fill: color, stroke: '#14161b', 'stroke-width': 1.5, transform: `rotate(${d.dir * 45} ${cx} ${cy})` }));
 }
 
+// 도미노 하나를 글로: "불, 오른쪽 아래로"
+const DIR_NAME = ['오른쪽', '오른쪽 아래', '아래', '왼쪽 아래', '왼쪽', '왼쪽 위', '위', '오른쪽 위'];
+export const pieceName = d => `${EL_NAME[d.el]}${d.k === 'big' ? ' 두 칸' : d.k === 'split' ? ' 갈래' : ''}, ${DIR_NAME[d.dir]}로`;
+
 // "3,4,0,big,fire" → { x:3, y:4, dir:0, k:'big', el:'fire' }. 판 밖이거나 이상하면 버림
 export function parseLayout(list, board) {
   return list.map(t => {
@@ -82,6 +86,8 @@ export function drawBoard(board, layout, foes, small = false) {
     svg.append(...enemy(full, e.x, e.y).filter(Boolean));
     pcs.add(full.pc); if (!['queen', 'king'].includes(full.pc)) els.add(full.el);
   }
+  // 번호표: 자주 하는 오답처럼 아래 목록과 짝을 맞출 때
+  for (const d of layout.filter(d => d.mark)) svg.append(s('circle', { cx: d.x * C + 10, cy: d.y * C + 10, r: 9, fill: '#f4ead2', stroke: '#14161b', 'stroke-width': 1.5 }), s('text', { x: d.x * C + 10, y: d.y * C + 14, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700, fill: '#20180f' }, String(d.mark)));
   if (small) return h('div', { class: 'board' }, svg);   // 작은 미리보기는 설명 없이 그림만
   return h('div', {}, h('div', { class: 'board' }, svg), key(tiles, pcs, els, board));
 }

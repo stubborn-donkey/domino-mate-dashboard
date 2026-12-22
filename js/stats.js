@@ -139,6 +139,39 @@ export function playTime(rows, themes) {   // themes: [{ theme, levels: ['pond_1
     sec: out.every(x => x.sec !== null) ? sum(out.map(x => x.sec)) : null };
 }
 
+// 테마마다 거기까지 가 본 기기 수. 뒤 테마를 한 기기는 앞 테마도 지나간 것으로 봄 (게임이 순서대로 열려서)
+export function reached(rows, themes) {
+  const far = [...groupBy(rows.filter(r => r.mode === 'stage'), r => r.uid).values()]
+    .map(l => Math.max(...l.map(r => themes.indexOf(r.level.split('_')[0]))));
+  return themes.map((theme, i) => ({ theme, devices: far.filter(n => n >= i).length }));
+}
+
+// 기기마다 마지막으로 한 판. since 날짜 뒤로 기록이 없으면 그만둔 것(gone)으로 봄
+export function lastPlaces(rows, since) {
+  const last = [...groupBy(rows, r => r.uid).values()].map(l => l.reduce((a, b) => (b.t > a.t ? b : a)));
+  return [...groupBy(last, r => (r.mode === 'stage' ? r.level : 'challenge'))].map(([level, l]) => ({
+    level, gone: l.filter(r => r.day < since).length, recent: l.filter(r => r.day >= since).length, unsolved: l.filter(r => !won(r)).length,
+  })).sort((a, b) => b.gone - a.gone || b.recent - a.recent);
+}
+
+// 한 판에서 자주 잘못 놓는 도미노. 실패한 배치에 있는데 정답(sol)이나 실제로 깬 배치에는 없는 것만 세요.
+// 한 기록에서 여러 번 틀려도 1번. 같은 칸이면 가장 많이 나온 방향 하나만, 두 번 이상 나온 것만 돌려줘요.
+export function wrongPieces(rows, sol) {
+  const right = new Set([...sol, ...rows.filter(r => r.result === 'clear').flatMap(r => r.last)]);
+  const seen = new Map();
+  for (const r of rows) {
+    for (const p of new Set([...(r.tries[0] === 'fail' ? r.first : []), ...r.failed])) {
+      if (right.has(p)) continue;
+      if (!seen.has(p)) seen.set(p, []);
+      seen.get(p).push(r.uid);
+    }
+  }
+  const cells = new Set(), cell = p => p.split(',').slice(0, 2).join();
+  return [...seen].map(([piece, uids]) => ({ piece, n: uids.length, devices: new Set(uids).size }))
+    .filter(x => x.n > 1).sort((a, b) => b.devices - a.devices || b.n - a.n)
+    .filter(x => !cells.has(cell(x.piece)) && cells.add(cell(x.piece)));
+}
+
 // 도전마다 어디까지 갔나: 같은 run_id 가운데 가장 큰 단계
 export function runDepths(rows) {
   return [...groupBy(rows.filter(r => r.run), r => r.run).values()].map(l => Math.max(...l.map(r => r.stage)));

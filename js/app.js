@@ -1,9 +1,9 @@
 // 화면 전체를 움직이는 곳: 로그인 화면 → 기록 받기 → 탭 다섯 개
 import { h, tip, pct, count, dec, time } from './ui.js';
 import { currentUser, signIn, signOut, loadRows, loadSample } from './data.js';
-import { summary, filterRows, groupBy, byDay, runDepths, byRelic, playTime, won, failsOf } from './stats.js';
+import { summary, filterRows, groupBy, byDay, runDepths, byRelic, playTime, reached, lastPlaces, wrongPieces, dayString, won, failsOf } from './stats.js';
 import { card, bars, stacks, lineChart, columns, heatmap, empty } from './charts.js';
-import { drawBoard, parseLayout } from './board.js';
+import { drawBoard, parseLayout, pieceName } from './board.js';
 import { errorTab } from './errors.js';
 import { unpackMap } from './variant.js';
 
@@ -15,7 +15,7 @@ const FIRST = innerWidth < 860 ? 12 : 40;   // 목록에 처음 보여 줄 개�
 
 // 지금 화면 상태. 이 값을 바꾸고 draw() 를 부르면 화면이 새로 그려져요.
 const st = {
-  rows: [], stalls: [], sample: false, tab: 'home', theme: 'tutorial', metric: 'failRate', chart: 0, filterOpen: false,
+  rows: [], stalls: [], sample: false, tab: 'home', theme: 'tutorial', metric: 'failRate', chart: 0, wrong: '', filterOpen: false,
   filter: { days: 0, ver: '', os: '', extra: false, hideMine: false, mine: new Set(readMine()) },
   find: { mode: '', level: '', result: '', uid: '' }, picked: null, layout: 'failed', shown: FIRST, errShown: FIRST,
 };
@@ -213,6 +213,7 @@ function homeTab(rows) {
     h('div', { class: 'tiles' }, tile('pawn_water', '플레이한 기기', count(a.devices) + '대'), tile('knight_none', '플레이한 판', count(a.n) + '판'), tile('rook_elec', '플레이 시간', hours), tile('queen_fire', '밀기 성공률', a.push ? pct(1 - a.failRate) : '없음')),
     playCard(rows),
     h('div', { class: 'glance' },
+      ...quitCards(rows),
       hard.length ? h('section', { class: 'card' }, h('h2', {}, '지금 제일 막히는 판'), h('p', { class: 'note' }, enough.length ? '밀었을 때 말이 남은 비율이 가장 높은 판' : '아직 기록이 적어서 순위가 바뀔 수 있어요'), worst(hard)) : h('section', { class: 'card' }, h('h2', {}, '지금 제일 막히는 판'), h('p', { class: 'note', style: 'margin:2px 0 0' }, '아직 실패한 판이 없어요')),
       card('난이도 지도', '칸 하나가 판 하나. 밝을수록 많이 실패해요. 누르면 그 판의 기록이 열려요', heatmap(info.theme_order.map(th => ({ name: info.theme_names[th],
         cells: Object.keys(info.levels).filter(l => themeOf(l) === th).sort((x, y) => x.split('_')[1] - y.split('_')[1]).map(level => {
@@ -240,6 +241,23 @@ function playCard(rows) {
     { head: ['테마', '걸리는 시간', '기록 있는 판', '전체 판'], rows: p.themes.map(x => [info.theme_names[x.theme], about(x.sec), x.known, x.total]) });
 }
 
+// 어디까지 하고 그만두나: 테마마다 남은 기기 + 마지막으로 한 판
+const QUIT_DAYS = 3;
+function quitCards(rows) {
+  const steps = reached(rows, info.theme_order), start = steps[0].devices;
+  const name = l => (l === 'challenge' ? '도전 모드' : levelLabel(l));
+  const last = lastPlaces(rows, dayString(Date.now() - QUIT_DAYS * 86400000)), gone = last.reduce((n, x) => n + x.gone, 0);
+  return [
+    card('어디까지 가나', '스테이지를 시작한 기기 가운데 그 테마까지 간 기기. 갑자기 줄어드는 곳이 고칠 곳이에요',
+      bars(start ? steps.map((x, i) => ({ name: info.theme_names[x.theme], sub: i && steps[i - 1].devices > x.devices ? `앞에서 ${steps[i - 1].devices - x.devices}대 줄어듦` : '', n: start, values: [x.devices], tip: `${info.theme_names[x.theme]}까지 간 기기 ${x.devices}대\n시작한 기기의 ${pct(x.devices / start)}` })) : [], { series: [{ name: '', color: 'var(--blue)' }], max: start, format: v => count(v) + '대' }),
+      { head: ['테마', '간 기기', '비율'], rows: start ? steps.map(x => [info.theme_names[x.theme], x.devices, pct(x.devices / start)]) : [] }),
+    card('마지막으로 한 판', gone ? `${QUIT_DAYS}일 넘게 안 한 기기를 그만둔 것으로 봤어요. 스테이지를 누르면 기록이 열려요` : `${QUIT_DAYS}일 넘게 안 한 기기가 아직 없어요. 지금은 다들 하는 중으로 봐요`,
+      bars(last.slice(0, 6).map(x => ({ level: x.level, name: name(x.level), sub: x.unsolved ? `못 깨고 멈춤 ${x.unsolved}대` : '깨고 멈춤', n: 99, values: [x.gone, x.recent], tip: `${name(x.level)}\n그만둔 기기 ${x.gone}대\n최근에 한 기기 ${x.recent}대\n마지막 판을 못 깬 기기 ${x.unsolved}대` })),
+        { series: [{ name: '그만둠', color: 'var(--orange)' }, { name: '최근에 함', color: 'var(--blue)' }], format: v => count(v) + '대', onPick: r => goFind(r.level === 'challenge' ? 'challenge' : 'stage', r.level === 'challenge' ? '' : r.level) }),
+      { head: ['판', '그만둠', '최근에 함', '못 깨고 멈춤'], rows: last.map(x => [name(x.level), x.gone, x.recent, x.unsolved]) }),
+  ];
+}
+
 // 1등은 맵 그림과 함께 크게, 2~4등은 막대로
 function worst([top, ...rest]) {
   return h('div', { class: 'worst' },
@@ -265,7 +283,7 @@ function stageTab(rows) {
   const pick = r => goFind('stage', r.level), one = x => ({ level: x.level, name: levelLabel(x.level), sub: levelName(x.level), n: x.n });
   const starSeries = [0, 1, 2, 3].map(n => ({ name: `별 ${n}개`, color: `var(--star${n})` }));
   return [
-    h('div', { class: 'chips', style: 'margin-bottom:16px' }, info.theme_order.map(t => h('button', { 'aria-pressed': String(st.theme === t), onclick: () => { st.theme = t; draw(); } }, info.theme_names[t]))),
+    h('div', { class: 'chips', style: 'margin-bottom:16px' }, info.theme_order.map(t => h('button', { 'aria-pressed': String(st.theme === t), onclick: () => { st.theme = t; st.wrong = ''; draw(); } }, info.theme_names[t]))),
     h('p', { class: 'note', style: 'margin-bottom:12px' }, '막대를 누르면 그 판의 기록으로 넘어가요. 기록이 5건보다 적은 판은 흐리게 보여요.'),
     h('div', { class: 'chips phone', style: 'margin-bottom:12px' }, ['실패율', '시간', '그만둔 곳', '별'].map((n, i) => h('button', { 'aria-pressed': String(st.chart === i), onclick: () => { st.chart = i; draw(); } }, n))),
     h('div', { class: 'grid2 charts' }, [
@@ -276,7 +294,27 @@ function stageTab(rows) {
       card('받은 별', '깬 기기마다 가장 많이 받은 별의 비율', stacks(list.filter(x => x.clearedDevices).map(x => ({ ...one(x), n: x.clearedDevices, values: x.stars, tip: `${levelLabel(x.level)} ${levelName(x.level)}\n` + x.stars.map((n, i) => `별 ${i}개: ${n}대`).join('\n') })), { series: starSeries, onPick: pick }),
         { head: ['판', '별 0개', '별 1개', '별 2개', '별 3개'], rows: list.map(x => [levelLabel(x.level), ...x.stars]) }),
     ].map((c, i) => { if (i === st.chart) c.classList.add('on'); return c; })),
+    wrongCard(rows),
   ];
+}
+
+// 자주 하는 오답: 실패한 배치에서 여러 번 나온 "정답에 없는 도미노"를 맵 위에 번호로 표시
+function wrongCard(rows) {
+  const newest = mapVers[mapVers.length - 1];   // 맵이 바뀌기 전 기록은 자리가 안 맞아서 뺌
+  const usable = groupBy(rows.filter(r => r.mode === 'stage' && themeOf(r.level) === st.theme && mapVersionFor(r.ver) === newest), r => r.level);
+  const levels = Object.keys(info.levels).filter(l => themeOf(l) === st.theme).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  const found = new Map(levels.map(l => [l, wrongPieces(usable.get(l) || [], info.levels[l].board.sol).slice(0, 6)]));
+  const most = l => (found.get(l)[0] ? found.get(l)[0].devices * 1000 + found.get(l)[0].n : 0);
+  const level = levels.includes(st.wrong) ? st.wrong : [...levels].sort((a, b) => most(b) - most(a))[0];
+  const board = info.levels[level].board, list = found.get(level).map(x => ({ ...x, d: parseLayout([x.piece], board)[0] })).filter(x => x.d);
+  const fails = (usable.get(level) || []).filter(r => failsOf(r)).length;
+  return card('자주 하는 오답', '실패한 배치에 두 번 이상 나온, 정답에 없는 도미노예요. 여러 사람이 똑같이 틀리면 그 자리가 헷갈린다는 뜻이에요', h('div', {},
+    h('div', { class: 'chips', style: 'margin-bottom:12px' }, levels.map(l => h('button', { 'aria-pressed': String(l === level), 'aria-label': levelLabel(l), class: found.get(l).length ? null : 'dim', onclick: () => { st.wrong = l; draw(); } }, l.split('_')[1]))),
+    h('div', { class: 'wrong' },
+      h('div', {}, h('b', {}, `${levelLabel(level)} ${levelName(level)}`), drawBoard(board, list.map((x, i) => ({ ...x.d, mark: i + 1 })), info.foes, true)),
+      list.length ? bars(list.map((x, i) => ({ name: `${i + 1}번`, sub: pieceName(x.d), n: 99, values: [x.n], tip: `${i + 1}번 ${pieceName(x.d)}\n실패한 기록 ${fails}건 가운데 ${x.n}건, 기기 ${x.devices}대` })), { series: [{ name: '', color: 'var(--fail)' }], max: fails, format: v => count(v) + '건' })
+        : h('p', { class: 'note' }, fails ? `실패한 기록이 ${fails}건 있지만, 똑같이 틀린 도미노는 아직 없어요.` : '이 판은 아직 실패한 기록이 없어요.'))),
+    list.length ? { head: ['번호', '도미노', '실패 기록', '기기'], rows: list.map((x, i) => [i + 1, pieceName(x.d), x.n, x.devices]) } : null);
 }
 
 // ----- 탭 3: 도전 -----

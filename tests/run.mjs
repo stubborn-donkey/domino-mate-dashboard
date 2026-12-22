@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { unpackMap } from '../js/variant.js';
-import { clean, cleanStall, stuckMove, playTime, summary, filterRows, runDepths, byDay, median, byRelic } from '../js/stats.js';
+import { clean, cleanStall, stuckMove, playTime, reached, lastPlaces, wrongPieces, summary, filterRows, runDepths, byDay, median, byRelic } from '../js/stats.js';
 
 // 1) 도전 맵 풀기: 게임이 압축하기 전 내용과 완전히 같아야 함
 const plain = x => JSON.parse(JSON.stringify(x));
@@ -66,4 +66,14 @@ const pt = playTime([
 ], [{ theme: 'pond', levels: ['pond_1', 'pond_2'] }, { theme: 'lava', levels: ['lava_1'] }]);
 assert.deepEqual([pt.themes[0].sec, pt.themes[1].sec, pt.sec, pt.known, pt.total], [260, 130, 390, 1, 3]);
 assert.equal(playTime([], [{ theme: 'tutorial', levels: ['tutorial_1'] }]).sec, null);
+
+// 8) 어디까지 가나, 마지막으로 한 판
+const seq = [doc({ uid: 'a', level: 'tutorial_3', attempt_results: ['clear'], t: '2026-12-10 10:00:00+09:00' }), doc({ uid: 'a', level: 'pond_1', attempt_results: ['fail'], t: '2026-12-11 10:00:00+09:00' }), doc({ uid: 'b', level: 'tutorial_1', attempt_results: ['clear'], t: '2026-12-20 10:00:00+09:00' })];
+assert.deepEqual(reached(seq, ['tutorial', 'normal', 'pond', 'lava']).map(x => x.devices), [2, 1, 1, 0]);
+assert.deepEqual(lastPlaces(seq, '2026-12-18'), [{ level: 'pond_1', gone: 1, recent: 0, unsolved: 1 }, { level: 'tutorial_1', gone: 0, recent: 1, unsolved: 0 }]);
+
+// 9) 자주 하는 오답: 정답과 깬 배치에 있는 도미노는 빼고, 같은 칸은 하나만, 두 번 이상만
+const bad = (uid, failed) => doc({ uid, attempt_results: ['fail'], first_layout: failed, last_failed_layout: failed });
+assert.deepEqual(wrongPieces([bad('a', ['1,1,0,n,', '2,2,2,n,', '5,5,0,n,']), bad('b', ['1,1,0,n,', '2,2,2,n,', '2,2,3,n,', '5,5,0,n,']), bad('b', ['2,2,3,n,', '9,9,0,n,']),
+  doc({ result: 'clear', attempt_results: ['clear'], final_layout: ['5,5,0,n,'] })], ['1,1,0,n,']), [{ piece: '2,2,2,n,', n: 2, devices: 2 }]);
 console.log('모두 통과');
