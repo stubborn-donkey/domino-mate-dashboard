@@ -1,9 +1,10 @@
-// 화면 전체를 움직이는 곳: 로그인 화면 → 기록 받기 → 탭 네 개
+// 화면 전체를 움직이는 곳: 로그인 화면 → 기록 받기 → 탭 다섯 개
 import { h, tip, pct, count, dec, time } from './ui.js';
 import { currentUser, signIn, signOut, loadRows, loadSample } from './data.js';
 import { summary, filterRows, groupBy, byDay, runDepths, byRelic, won, failsOf } from './stats.js';
 import { card, bars, stacks, lineChart, columns, heatmap, empty } from './charts.js';
 import { drawBoard, parseLayout } from './board.js';
+import { errorTab } from './errors.js';
 import { unpackMap } from './variant.js';
 
 const main = document.getElementById('main'), account = document.getElementById('account');
@@ -14,9 +15,9 @@ const FIRST = innerWidth < 860 ? 12 : 40;   // 목록에 처음 보여 줄 개�
 
 // 지금 화면 상태. 이 값을 바꾸고 draw() 를 부르면 화면이 새로 그려져요.
 const st = {
-  rows: [], sample: false, tab: 'home', theme: 'tutorial', metric: 'failRate', chart: 0, filterOpen: false,
+  rows: [], stalls: [], sample: false, tab: 'home', theme: 'tutorial', metric: 'failRate', chart: 0, filterOpen: false,
   filter: { days: 0, ver: '', os: '', extra: false, hideMine: false, mine: new Set(readMine()) },
-  find: { mode: '', level: '', result: '', uid: '' }, picked: null, layout: 'failed', shown: FIRST,
+  find: { mode: '', level: '', result: '', uid: '' }, picked: null, layout: 'failed', shown: FIRST, errShown: FIRST,
 };
 let maps = {}, mapVers = [], info = null;   // info = 가장 새 버전의 맵·이름표
 
@@ -74,7 +75,7 @@ function loginError(e) {
 async function openSample() {
   stopLive();
   message('가짜 기록을 불러오는 중', '잠시만 기다려 주세요.');
-  try { st.rows = await loadSample(); } catch { return message('가짜 기록을 불러오지 못했어요', '새로고침해 주세요.'); }
+  try { Object.assign(st, await loadSample()); } catch { return message('가짜 기록을 불러오지 못했어요', '새로고침해 주세요.'); }
   st.sample = true; st.picked = null;
   account.replaceChildren(h('button', { onclick: () => { location.hash = ''; loginScreen(); } }, '로그인'));
   draw();
@@ -87,9 +88,9 @@ async function openReal(user, full = false) {
   account.replaceChildren(h('div', { class: 'row' },
     h('span', { class: 'note', id: 'live', role: 'status' }), h('button', { onclick: () => openReal(user) }, '새로 받기'),
     h('button', { onclick: () => openReal(user, true) }, '전체 다시 받기'),
-    h('button', { onclick: async () => { stopLive(); await signOut(); st.rows = []; loginScreen(); } }, '로그아웃')));
+    h('button', { onclick: async () => { stopLive(); await signOut(); st.rows = []; st.stalls = []; loginScreen(); } }, '로그아웃')));
   try {
-    st.rows = await loadRows({ full, onProgress: n => { const el = document.getElementById('got'); if (el) el.textContent = `${count(n)}건 받음`; } });
+    Object.assign(st, await loadRows({ full, onProgress: n => { const el = document.getElementById('got'); if (el) el.textContent = `${count(n)}건 받음`; } }));
     draw();
     startLive();
   } catch (e) {
@@ -114,8 +115,12 @@ async function checkLive() {
   let got;
   try { got = await loadRows({ live: true }); } catch { if (run === liveRun) liveNote('연결이 끊겼어요. 다시 확인할게요'); return; }
   if (run !== liveRun) return;   // 받는 사이에 로그아웃했거나 다시 받기를 눌렀음
-  const have = new Set(st.rows.map(r => r.id)), fresh = got.filter(r => !have.has(r.id));
-  if (fresh.length) st.rows = [...fresh, ...st.rows].sort((a, b) => (a.t < b.t ? 1 : -1));
+  const fresh = [];
+  for (const k of ['rows', 'stalls']) {
+    const have = new Set(st[k].map(r => r.id)), add = got[k].filter(r => !have.has(r.id));
+    if (add.length) st[k] = [...add, ...st[k]].sort((a, b) => (a.t < b.t ? 1 : -1));
+    fresh.push(...add);
+  }
   const clock = new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
   // 맵을 보거나 표를 펼친 중이면 화면을 갑자기 바꾸지 않고, 눌러서 보게 함
   const busy = st.tab === 'find' || main.querySelector('.card details[open]') || main.contains(document.activeElement);
@@ -152,7 +157,7 @@ service cloud.firestore {
 function draw() {
   document.getElementById('tip').hidden = true;
   const rows = filterRows(st.rows, st.filter);
-  const tabs = { home: ['한눈에', homeTab], stage: ['스테이지', stageTab], challenge: ['도전', challengeTab], find: ['판 찾기', findTab] };
+  const tabs = { home: ['한눈에', homeTab], stage: ['스테이지', stageTab], challenge: ['도전', challengeTab], error: ['오류', errors], find: ['판 찾기', findTab] };
   main.replaceChildren(
     st.sample ? h('p', { class: 'banner' }, '지금 보이는 숫자는 화면 시험용 가짜 기록이에요. 실제 플레이 결과가 아니에요.') : '',
     h('div', { class: 'tabs', role: 'tablist' }, Object.entries(tabs).map(([k, [name]]) =>
@@ -169,7 +174,7 @@ function check(label, on, onchange) {
   return h('label', {}, box, label);
 }
 function filters() {
-  const f = st.filter, all = k => [...new Set(st.rows.map(r => r[k]))].sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+  const f = st.filter, all = k => [...new Set([...st.rows, ...st.stalls].map(r => r[k]))].sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
   // 평소에는 한 줄로 접어 두고, 지금 조건만 글로 보여 줌
   const now = [f.days ? `최근 ${f.days}일` : '전체 기간', f.ver ? `버전 ${f.ver}` : '모든 버전', f.os || '모든 환경', f.hideMine && f.mine.size ? '내 기기 뺌' : '', f.extra ? '개발자·연습 포함' : ''].filter(Boolean).join(', ');
   const box = h('details', { class: 'filters', open: st.filterOpen, ontoggle: () => { st.filterOpen = box.open; } }, h('summary', {}, '조건: ' + now), h('div', { class: 'row' },
@@ -311,7 +316,18 @@ function deviceList() {
   return box;
 }
 
-// ----- 탭 4: 판 찾기와 맵 재현 -----
+// ----- 탭 4: 오류 (그리는 일은 errors.js) -----
+const errors = rows => errorTab({
+  stalls: filterRows(st.stalls, st.filter), boards: rows, all: st.rows, shown: st.errShown, label: levelLabel, device: deviceName,
+  more: () => { st.errShown += 40; draw(); },
+  openBoard: r => {
+    st.find = { mode: r.mode, level: r.level, result: '', uid: r.uid };
+    st.picked = r; st.layout = r.failed.length ? 'failed' : 'last'; st.shown = FIRST; st.tab = 'find';
+    draw(); (innerWidth < 860 ? main.querySelector('.detail') : main).scrollIntoView();
+  },
+});
+
+// ----- 탭 5: 판 찾기와 맵 재현 -----
 function findTab(rows) {
   const q = st.find;
   const inMode = rows.filter(r => !q.mode || r.mode === q.mode);

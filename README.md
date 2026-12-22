@@ -28,6 +28,7 @@
 | `js/data.js` | 로그인하고 기록 받기 |
 | `js/stats.js` | 실패율, 중앙값 같은 숫자 계산 |
 | `js/charts.js` | 숫자를 차트로 그리기 |
+| `js/errors.js` | 오류 탭 (멈춤, 그래픽 연결 손실, 메모리 오류) |
 | `js/board.js` | 맵과 도미노 그리기 |
 | `js/variant.js` | 압축된 도전 맵 풀기 |
 | `js/ui.js` | 화면 조각을 만드는 도우미 |

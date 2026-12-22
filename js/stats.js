@@ -32,6 +32,24 @@ export function clean(id, d) {
   };
 }
 
+// 오류 기록(web_stall) 다듬기. 게임이 멈추거나 그래픽 연결이 끊겼을 때 웹 버전이 보내요.
+const REASONS = ['frame_gap', 'reload_gap', 'webgl_lost', 'memory_error', 'runtime_error'];
+export function cleanStall(id, d) {
+  if (!d || d.name !== 'web_stall' || d.schema !== 1 || !REASONS.includes(d.reason)) return null;
+  if (!/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d/.test(d.t || '')) return null;
+  const word = v => (/^[\w.-]{1,40}$/.test(v || '') ? v : '');
+  return {
+    id: str(id), uid: str(d.uid), t: str(d.t, 25), day: d.t.slice(0, 10), reason: d.reason,
+    ver: word(d.source_ver) || word(d.ver) || '?',   // 보낸 버전(ver)이 아니라 오류가 난 버전으로 셈
+    os: str(d.os, 20) || '?', browser: word(d.browser),
+    level: /^([a-z]+_\d{1,3}|c\d{1,4})$/.test(d.level || '') ? d.level : '',
+    to: word(d.destination), phase: word(d.phase), action: word(d.action), board: str(d.related_board),
+    gap: Math.max(0, num(d.gap_ms)) / 1000,
+  };
+}
+// 다른 판이나 화면으로 가다가 도착하기 전에 멈췄나 (이미 도착했으면 아님)
+export const stuckMove = r => r.to !== '' && r.to !== r.level && r.to !== r.phase;
+
 export const won = r => r.tries.includes('clear');   // 이번 방문에서 한 번이라도 깼나
 export const pushes = r => r.tries.filter(x => x === 'clear' || x === 'fail').length;
 export const failsOf = r => r.tries.filter(x => x === 'fail').length;
@@ -80,11 +98,12 @@ export function summary(rows) {
 }
 
 // 날짜별 판 수. 기록이 없는 날도 0으로 채워야 선이 거짓말을 안 해요.
-export function byDay(rows) {
+// until 을 주면 그날까지 이어서 채워요.
+export function byDay(rows, until = '') {
   if (!rows.length) return [];
   const g = groupBy(rows, r => r.day), days = [...g.keys()].sort();
   const out = [];
-  const end = Date.parse(days[days.length - 1]);
+  const end = Date.parse(until > days[days.length - 1] ? until : days[days.length - 1]);
   for (let ms = Math.max(Date.parse(days[0]), end - 365 * 86400000); ms <= end; ms += 86400000) {
     const day = new Date(ms).toISOString().slice(0, 10), list = g.get(day) || [];
     out.push({ day, boards: list.length, devices: devices(list) });

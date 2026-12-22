@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { unpackMap } from '../js/variant.js';
-import { clean, summary, filterRows, runDepths, byDay, median, byRelic } from '../js/stats.js';
+import { clean, cleanStall, stuckMove, summary, filterRows, runDepths, byDay, median, byRelic } from '../js/stats.js';
 
 // 1) 도전 맵 풀기: 게임이 압축하기 전 내용과 완전히 같아야 함
 const plain = x => JSON.parse(JSON.stringify(x));
@@ -45,4 +45,16 @@ assert.deepEqual(byDay([ex, doc({ t: '2026-12-20 10:00:00+09:00' })]).map(d => d
 const ch = (stage, extra) => clean('i', { ...base, mode: 'challenge', level: 'c' + stage, stage, run_id: 'r', ...extra });
 assert.deepEqual(runDepths([ch(1), ch(4), ch(2)]), [4]);
 assert.deepEqual(byRelic([ch(1, { relics: ['fire'], attempt_results: ['clear'] }), ch(2, { relics: ['fire'] })]), [{ relic: 'fire', n: 2, clear: 0.5 }]);
+
+// 6) 오류 기록: 난 버전으로 세고, 이상한 글자는 버리고, 도착하지 못한 이동만 고름
+const stall = x => cleanStall('id', { name: 'web_stall', schema: 1, uid: 'a', t: '2026-12-23 07:00:00+09:00', reason: 'frame_gap', source_ver: '0.1.36', ver: '0.1.37', level: 'tutorial_1', destination: 'tutorial_2', phase: 'result', gap_ms: 7654, ...x });
+assert.deepEqual([stall({}).ver, stall({}).gap, stuckMove(stall({}))], ['0.1.36', 7.654, true]);
+assert.equal(stall({ reason: 'x' }), null);
+assert.equal(stall({ name: 'board' }), null);
+assert.equal(clean('id', { name: 'web_stall', schema: 1 }), null);
+assert.deepEqual([stall({ level: '<b>' }).level, stall({ destination: 'a b' }).to], ['', '']);
+assert.equal(stuckMove(stall({ destination: 'levels', phase: 'levels' })), false);
+assert.equal(stuckMove(stall({ destination: 'tutorial_1' })), false);
+assert.equal(filterRows([stall({})], { days: 0, ver: '0.1.36', mine: new Set() }).length, 1);
+assert.deepEqual(byDay([stall({})], '2026-12-25').map(d => d.boards), [1, 0, 0]);
 console.log('모두 통과');

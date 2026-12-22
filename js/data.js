@@ -2,7 +2,7 @@
 //
 // 아래 설정값은 비밀이 아니에요. 게임 안에도 그대로 들어 있는 "주소" 같은 값이에요.
 // 기록을 지키는 건 Firestore 규칙이에요. 주인 계정으로 로그인해야만 읽기가 허락돼요.
-import { clean, dayString } from './stats.js';
+import { clean, cleanStall, dayString } from './stats.js';
 
 const CONFIG = {
   apiKey: 'AIzaSyCL-rmA5TNgBJXbXhBYFhfyZJyUbN4Ghgc',
@@ -72,16 +72,19 @@ const kstString = ms => new Date(ms + 9 * 3600000).toISOString().slice(0, 19).re
 
 // 시험용 가짜 기록
 export async function loadSample() {
-  const { packs, rows } = await (await fetch('sample/sample.json')).json();
+  const { packs, rows, stalls } = await (await fetch('sample/sample.json')).json();
   // 가짜 기록의 날짜는 "며칠 전" 으로 적혀 있어서 오늘 기준으로 바꿔 줌
-  return tidy(rows.map((r, i) => ({
-    id: 'sample' + i,
-    data: { ...r, name: 'board', schema: 2, t: `${dayString(Date.now() - r.ago * 86400000)} ${r.clock}+09:00`, map: packs[r.pack] || null },
-  })));
+  const day = r => `${dayString(Date.now() - r.ago * 86400000)} ${r.clock}+09:00`;
+  return tidy([
+    ...rows.map((r, i) => ({ id: 'sample' + i, data: { ...r, name: 'board', schema: 2, t: day(r), map: packs[r.pack] || null } })),
+    ...stalls.map((r, i) => ({ id: 'stall' + i, data: { ...r, name: 'web_stall', schema: 1, t: day(r) } })),
+  ]);
 }
 
+// 판 기록(rows)과 오류 기록(stalls)으로 나눠서 최근 것부터 줄 세움
 function tidy(list) {
-  return list.map(x => clean(x.id, x.data)).filter(Boolean).sort((a, b) => (a.t < b.t ? 1 : -1));
+  const sorted = make => list.map(x => make(x.id, x.data)).filter(Boolean).sort((a, b) => (a.t < b.t ? 1 : -1));
+  return { rows: sorted(clean), stalls: sorted(cleanStall) };
 }
 
 // 브라우저 안의 작은 저장소(IndexedDB) 쓰기. 막혀 있으면 저장 없이 그냥 넘어가요.

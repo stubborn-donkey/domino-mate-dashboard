@@ -88,7 +88,19 @@ for (let u = 0; u < 12; u++) {
     }
   }
 }
-fs.writeFileSync('sample/sample.json', JSON.stringify({ packs: packs.map(p => p.packed), rows }));
+// 오류 기록: 웹으로 한 판 가운데 몇 개에서 멈춘 것으로 지어냄
+const stalls = [], web = rows.map((r, i) => ({ r, i })).filter(x => x.r.os === 'Web');
+for (let n = 0; n < 34; n++) {
+  const { r, i } = pick(web), nth = order.indexOf(r.level);
+  const action = pick(['next_level', 'next_level', 'build_board', 'chain', 'push', 'board_tap', 'navigate']);
+  const reason = pick(['frame_gap', 'frame_gap', 'frame_gap', 'reload_gap', 'webgl_lost', 'memory_error', 'runtime_error']);
+  const move = action === 'next_level', next = r.mode === 'stage' ? order[nth + 1] || r.level : 'c' + (r.stage + 1);
+  stalls.push({ uid: r.uid, os: r.os, ver: r.ver, source_ver: r.ver, ago: r.ago, clock: r.clock, reason, mode: r.mode, level: r.level, related_board: 'sample' + i,
+    browser: pick(['chrome', 'chrome', 'samsung', 'safari', 'edge']), action: move && r.mode === 'challenge' ? 'next_challenge' : action,
+    phase: move ? 'result' : action === 'chain' ? 'anim' : 'place', destination: move ? next : action === 'navigate' ? 'levels' : '',
+    gap_ms: reason.endsWith('_gap') ? int(6000, 45000) : 0 });
+}
+fs.writeFileSync('sample/sample.json', JSON.stringify({ packs: packs.map(p => p.packed), rows, stalls }));
 fs.writeFileSync('maps/0.1.31.json', JSON.stringify(stages));
 fs.writeFileSync('tests/challenge-map.json', JSON.stringify([packs[1], packs[8], packs[22]]));
 console.log(rows.length, '건');
