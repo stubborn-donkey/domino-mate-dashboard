@@ -289,6 +289,28 @@ function challengeTab(rows) {
 // 기기 이름표. 긴 번호 대신 앞 네 글자만 보여 주고, 내 기기로 표시한 것은 "내 기기"를 붙임
 const deviceName = uid => (st.filter.mine.has(uid) ? '내 기기 ' : '기기 ') + (uid.startsWith('sample-device-') ? uid.slice(-2) : uid.slice(0, 4) || '모름');
 
+// 내 기기 표시를 켜고 끄기
+function toggleMine(uid) {
+  const mine = st.filter.mine;
+  if (mine.has(uid)) mine.delete(uid); else mine.add(uid);
+  saveMine(); draw();
+}
+
+// 기기 목록: 판 찾기 맨 위. 내 기기가 아직 없으면 펼쳐서 보여 줌
+function deviceList() {
+  const all = [...groupBy(st.rows, r => r.uid)].map(([uid, l]) => ({ uid, n: l.length, last: l[0].t, os: l[0].os })).sort((a, b) => (a.last < b.last ? 1 : -1));
+  const open = st.devOpen ?? !all.some(d => st.filter.mine.has(d.uid));
+  const box = h('details', { class: 'card devices', open }, h('summary', {}, `기기 목록 ${all.length}대, 내 기기 표시하기`),
+    h('p', { class: 'note' }, '방금 플레이한 시각과 같은 기기가 내 기기예요. 최근에 한 순서로 나와요.'),
+    h('div', { class: 'devlist' }, all.map(d => {
+      const mine = st.filter.mine.has(d.uid);
+      return h('div', { class: 'device' }, h('span', {}, h('b', {}, deviceName(d.uid)), h('small', {}, `${d.os}, ${count(d.n)}판, 마지막 ${d.last.slice(5, 16)}`)),
+        h('button', { 'aria-pressed': String(mine), onclick: () => { st.devOpen = true; toggleMine(d.uid); } }, mine ? '내 기기' : '내 기기로 표시'));
+    })));
+  box.querySelector('summary').addEventListener('click', () => { st.devOpen = !box.open; });
+  return box;
+}
+
 // ----- 탭 4: 판 찾기와 맵 재현 -----
 function findTab(rows) {
   const q = st.find;
@@ -313,6 +335,7 @@ function findTab(rows) {
   if (st.picked) showDetail(detail, st.picked);
   else detail.append(h('section', { class: 'card' }, h('p', { class: 'note', style: 'margin:0' }, '목록에서 기록을 고르면 그 판의 맵과 놓은 도미노를 볼 수 있어요.')));
   return [
+    deviceList(),
     h('div', { class: 'row', style: 'margin-bottom:12px' },
       select('모드', q.mode, [['', '모든 모드'], ['stage', '스테이지'], ['challenge', '도전']], v => { q.mode = v; q.level = ''; reset(); }),
       select('판', q.level, [['', '모든 판'], ...levels.map(l => [l, `${levelLabel(l)} ${levelName(l)}`.trim()])], v => { q.level = v; reset(); }),
@@ -341,7 +364,7 @@ async function showDetail(box, r) {
     h('h2', {}, '시도 순서'),
     h('div', { class: 'tries' }, r.tries.slice(0, 60).map((x, i) => tip(h('span', { class: 'badge ' + x, tabindex: 0 }, `${i + 1}. ${RESULT[x]}`), `${time(r.trySec[i] ?? null)}` + (r.tryLeft[i] >= 0 ? `\n남은 말 ${r.tryLeft[i]}개` : '')))),
     h('div', { class: 'row' }, h('button', { onclick: () => { st.find = { mode: '', level: '', result: '', uid: r.uid }; st.picked = null; st.shown = FIRST; draw(); scrollTo(0, 0); } }, '이 기기 기록 모두 보기'),
-    h('button', { onclick: () => { mine ? st.filter.mine.delete(r.uid) : st.filter.mine.add(r.uid); saveMine(); draw(); } }, mine ? '내 기기 표시 지우기' : '이 기기를 내 기기로 표시'))));
+    h('button', { onclick: () => toggleMine(r.uid) }, mine ? '내 기기 표시 지우기' : '이 기기를 내 기기로 표시'))));
   try {
     const board = r.mode === 'challenge' ? (await unpackMap(r.map)).board : await stageBoard(r);
     const layout = parseLayout(lists[st.layout], board);

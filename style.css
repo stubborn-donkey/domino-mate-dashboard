@@ -137,6 +137,17 @@ th { color: var(--quiet); font-weight: 500; }
 @media (max-width: 859px) { .charts > :not(.on) { display: none; } }
 @media (min-width: 860px) { .phone { display: none !important; } }
 
+.devices { padding: 6px 14px; margin-top: 0; }
+.devices > summary { display: flex; align-items: center; min-height: 40px; font: 400 14px/1.3 var(--pixel); color: var(--gold); }
+.devices > summary::before { content: "▸"; margin-right: 8px; }
+.devices[open] > summary::before { content: "▾"; }
+.devlist { display: grid; gap: 0 24px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); max-height: 300px; overflow-y: auto; margin-bottom: 8px; }
+.device { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 2px; border-top: 1px solid var(--line); }
+.device b { display: block; font: 400 14px/1.4 var(--pixel); }
+.device small { color: var(--quiet); font-size: 12px; }
+.device button { flex: none; font-size: 13px; }
+.device button[aria-pressed=true] { border-color: var(--gold); color: var(--gold); }
+
 /* 판 찾기 */
 .find { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 20px; }
 .detail { margin-top: 16px; scroll-margin-top: 64px; }
