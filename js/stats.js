@@ -49,6 +49,7 @@ export function cleanStall(id, d) {
     level: /^([a-z]+_\d{1,3}|c\d{1,4})$/.test(d.level || '') ? d.level : '',
     to: word(d.destination), phase: word(d.phase), action: word(d.action), board: str(d.related_board),
     gap: Math.max(0, num(d.gap_ms)) / 1000,
+    trace: /^[a-z0-9_.]{1,120}$/.test(d.trace || '') ? d.trace : '',   // 멈춘 자리 (새 버전부터)
   };
 }
 // 다른 판이나 화면으로 가다가 도착하기 전에 멈췄나 (이미 도착했으면 아님)

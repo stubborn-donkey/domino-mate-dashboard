@@ -49,6 +49,7 @@ assert.deepEqual(byRelic([ch(1, { relics: ['fire'], attempt_results: ['clear'] }
 // 6) 오류 기록: 난 버전으로 세고, 이상한 글자는 버리고, 도착하지 못한 이동만 고름
 const stall = x => cleanStall('id', { name: 'web_stall', schema: 1, uid: 'a', t: '2026-12-23 07:00:00+09:00', reason: 'frame_gap', source_ver: '0.1.36', ver: '0.1.37', level: 'tutorial_1', destination: 'tutorial_2', phase: 'result', gap_ms: 7654, ...x });
 assert.deepEqual([stall({}).ver, stall({}).gap, stuckMove(stall({}))], ['0.1.36', 7.654, true]);
+assert.deepEqual([stall({}).trace, stall({ trace: 'null_function.350ms.2736' }).trace, stall({ trace: '<b>' }).trace], ['', 'null_function.350ms.2736', '']);
 assert.equal(stall({ reason: 'x' }), null);
 assert.equal(stall({ name: 'board' }), null);
 assert.equal(clean('id', { name: 'web_stall', schema: 1 }), null);

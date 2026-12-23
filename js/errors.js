@@ -66,7 +66,7 @@ export function errorTab({ stalls, boards, all, shown, label, device, openBoard,
           h('summary', {}, h('span', {}, h('b', {}, REASON[r.reason][0]), h('small', {}, `${place(r)}${stuckMove(r) ? ' → ' + target(r.to) : ''}, ${name(ACTION, r.action)}`)), h('small', {}, r.t.slice(5, 16))),
           h('p', { class: 'note' }, REASON[r.reason][1]),
           h('div', { class: 'facts' }, fact('마지막 응답', r.t.slice(0, 19)), fact('알아챌 때까지', r.gap ? time(r.gap) : '바로'), fact('화면', name(SCREEN, r.phase)), fact('마지막 조작', name(ACTION, r.action)),
-            fact('가려던 곳', r.to ? target(r.to) : '없음'), fact('브라우저', `${name(BROWSER, r.browser)}, ${r.os}`), fact('게임 버전', r.ver), fact('기기', device(r.uid))),
+            fact('가려던 곳', r.to ? target(r.to) : '없음'), fact('브라우저', `${name(BROWSER, r.browser)}, ${r.os}`), fact('게임 버전', r.ver), fact('기기', device(r.uid)), r.trace ? fact('고장 자리', r.trace.replaceAll('.', ' ')) : null),
           board ? h('button', { onclick: () => openBoard(board) }, '그 판의 기록과 맵 보기') : null);
       }), stalls.length > shown ? h('button', { onclick: more }, '더 보기') : null),
   ];
