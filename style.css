@@ -167,7 +167,10 @@ th { color: var(--quiet); font-weight: 500; }
 .stall > summary small { font-size: 12px; white-space: nowrap; }
 .stall > summary span small { display: block; white-space: normal; }
 .stall b { font: 400 14px/1.4 var(--pixel); color: var(--ink); }
-.stall > button { margin-bottom: 14px; }
+.stall > .row { margin-bottom: 14px; }
+.copybar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 14px; }
+.copybar .note { margin: 0; }
+.copybox { width: 100%; font: 12px/1.5 monospace; color: var(--ink); background: var(--slab); border: 1px solid var(--line); border-radius: 4px; }
 
 /* 판 찾기 */
 .find { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 20px; }

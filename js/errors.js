@@ -22,8 +22,11 @@ const SCREEN = {
 const BROWSER = { chrome: '크롬', samsung: '삼성 인터넷', safari: '사파리', edge: '엣지', firefox: '파이어폭스', other: '그 밖의 브라우저' };
 const name = (list, key) => list[key] || key || '모름';
 
+// "null_function.350ms.2736.4863.2238…" → 시간은 매번 달라서 빼고, 종류와 앞 번호 세 개로 같은 고장인지 봄
+export const crashKey = t => { const [kind, , ...calls] = t.split('.'); return [kind, ...calls.slice(0, 3)].join(' '); };
+
 // stalls: 오류 기록, boards: 같은 조건의 판 기록, all: 조건과 상관없는 모든 판 기록
-export function errorTab({ stalls, boards, all, shown, label, device, openBoard, more }) {
+export function errorTab({ stalls, boards, all, shown, label, device, openBoard, copyOne, more }) {
   if (!stalls.length) return h('section', { class: 'card' }, h('h2', {}, '아직 오류 기록이 없어요'),
     h('p', { class: 'note', style: 'margin:6px 0 0' }, '게임이 6초 넘게 멈추거나 그래픽 연결이 끊기면 여기에 나와요. 웹 버전 0.1.36부터 기록하고, 앱(APK)에서는 아직 기록하지 않아요. 위쪽 조건 때문에 안 보일 수도 있어요.'));
 
@@ -57,6 +60,7 @@ export function errorTab({ stalls, boards, all, shown, label, device, openBoard,
       chart('마지막으로 있던 곳', '멈추기 직전의 판. 판 밖이었으면 화면 이름', tally(stalls, place), '곳'),
       chart('옮겨 가다 멈춘 곳', '다음 판이나 화면으로 가다가 도착하지 못한 기록만', tally(moves, r => `${place(r)} → ${target(r.to)}`), '어디서 어디로'),
       chart('마지막 조작', '멈추기 직전에 하던 일', tally(stalls, r => name(ACTION, r.action)), '조작'),
+      stalls.some(r => r.trace) ? chart('고장 자리', '번호가 같으면 같은 고장이에요', tally(stalls.filter(r => r.trace), r => crashKey(r.trace), () => '게임이 꺼진 순간의 엔진 함수 번호'), '고장 자리') : null,
       chart('브라우저', '기록된 브라우저 종류', tally(stalls, r => name(BROWSER, r.browser)), '브라우저'),
       chart('게임 버전', '오류가 난 버전. 작은 글씨는 그 버전으로 웹에서 한 판 수', vers, '버전')),
     h('section', { class: 'card' }, h('h2', {}, '하나씩 보기'), h('p', { class: 'note' }, '최근 것부터. 누르면 자세히 나와요'),
@@ -67,7 +71,7 @@ export function errorTab({ stalls, boards, all, shown, label, device, openBoard,
           h('p', { class: 'note' }, REASON[r.reason][1]),
           h('div', { class: 'facts' }, fact('마지막 응답', r.t.slice(0, 19)), fact('알아챌 때까지', r.gap ? time(r.gap) : '바로'), fact('화면', name(SCREEN, r.phase)), fact('마지막 조작', name(ACTION, r.action)),
             fact('가려던 곳', r.to ? target(r.to) : '없음'), fact('브라우저', `${name(BROWSER, r.browser)}, ${r.os}`), fact('게임 버전', r.ver), fact('기기', device(r.uid)), r.trace ? fact('고장 자리', r.trace.replaceAll('.', ' ')) : null),
-          board ? h('button', { onclick: () => openBoard(board) }, '그 판의 기록과 맵 보기') : null);
+          h('div', { class: 'row' }, copyOne(r), board ? h('button', { onclick: () => openBoard(board) }, '그 판의 기록과 맵 보기') : null));
       }), stalls.length > shown ? h('button', { onclick: more }, '더 보기') : null),
   ];
 }

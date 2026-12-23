@@ -6,6 +6,7 @@ import { card, bars, stacks, lineChart, columns, heatmap, empty } from './charts
 import { drawBoard, parseLayout, pieceName } from './board.js';
 import { errorTab } from './errors.js';
 import { unpackMap } from './variant.js';
+import { copyButton, heading, cardsText, stallText, boardLine } from './copy.js';
 
 const main = document.getElementById('main'), account = document.getElementById('account');
 const RESULT = { clear: '깸', fail: '실패', giveup: '안 밀고 끝냄', leave: '나감', unknown: '모름' };
@@ -176,8 +177,19 @@ function draw() {
     st.sample ? h('p', { class: 'banner' }, '지금 보이는 숫자는 화면 시험용 가짜 기록이에요. 실제 플레이 결과가 아니에요.') : '',
     h('div', { class: 'tabs', role: 'tablist' }, Object.entries(tabs).map(([k, [name]]) =>
       h('button', { role: 'tab', 'aria-selected': String(st.tab === k), onclick: () => { st.tab = k; draw(); } }, name))),
-    filters(), h('div', {}, tabs[st.tab][1](rows)));
+    filters(), copyBar(tabs[st.tab][0], rows), h('div', { id: 'body' }, tabs[st.tab][1](rows)));
 }
+
+// 지금 보는 화면을 통째로 복사하는 버튼. 탭마다 필요한 것이 달라요
+function copyBar(name, rows) {
+  return h('div', { class: 'copybar' }, copyButton('이 화면 복사하기', () => {
+    const body = document.getElementById('body'), head = heading(name + (st.tab === 'stage' ? ` (${info.theme_names[st.theme]})` : ''), filterNow(), st.sample);
+    if (st.tab === 'error') return [head, cardsText(body), '', '## 기록 원본', stallText(filterRows(st.stalls, st.filter), st.rows, st.filter.mine)].join('\n');
+    if (st.tab === 'find') return head + (st.picked ? copyBoard(st.picked) + '\n\n' : '') + `## 목록 (최근 것부터 ${Math.min(20, found(rows).length)}건)\n` + found(rows).slice(0, 20).map(r => boardLine(r, st.filter.mine, false)).join('\n');
+    return head + cardsText(body);
+  }), h('span', { class: 'note' }, '붙여 넣으면 Claude가 바로 읽을 수 있어요'));
+}
+const copyBoard = r => `## ${levelLabel(r.level)} ${levelName(r.level)} 판 기록\n${boardLine(r, st.filter.mine)}`;
 
 function select(label, value, options, onchange) {
   const el = h('select', { 'aria-label': label, onchange: () => { onchange(el.value); draw(); } }, options.map(([v, name]) => h('option', { value: v, selected: v === value }, name)));
@@ -187,11 +199,15 @@ function check(label, on, onchange) {
   const box = h('input', { type: 'checkbox', checked: on, onchange: () => { onchange(box.checked); draw(); } });
   return h('label', {}, box, label);
 }
+// 지금 걸어 둔 조건을 글로
+function filterNow() {
+  const f = st.filter;
+  return [f.days ? `최근 ${f.days}일` : '전체 기간', f.ver ? `버전 ${f.ver}` : '모든 버전', f.os || '모든 환경', f.hideMine && f.mine.size ? '내 기기 뺌' : '', f.extra ? '개발자·연습·테스트 포함' : ''].filter(Boolean).join(', ');
+}
 function filters() {
   const f = st.filter, all = k => [...new Set([...st.rows, ...st.stalls].map(r => r[k]))].sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
   // 평소에는 한 줄로 접어 두고, 지금 조건만 글로 보여 줌
-  const now = [f.days ? `최근 ${f.days}일` : '전체 기간', f.ver ? `버전 ${f.ver}` : '모든 버전', f.os || '모든 환경', f.hideMine && f.mine.size ? '내 기기 뺌' : '', f.extra ? '개발자·연습·테스트 포함' : ''].filter(Boolean).join(', ');
-  const box = h('details', { class: 'filters', open: st.filterOpen, ontoggle: () => { st.filterOpen = box.open; } }, h('summary', {}, '조건: ' + now), h('div', { class: 'row' },
+  const box = h('details', { class: 'filters', open: st.filterOpen, ontoggle: () => { st.filterOpen = box.open; } }, h('summary', {}, '조건: ' + filterNow()), h('div', { class: 'row' },
     select('기간', String(f.days), [['0', '전체 기간'], ['7', '최근 7일'], ['30', '최근 30일']], v => { f.days = Number(v); }),
     select('게임 버전', f.ver, [['', '모든 버전'], ...all('ver').map(v => [v, v])], v => { f.ver = v; }),
     select('실행 환경', f.os, [['', '모든 환경'], ...all('os').map(v => [v, v])], v => { f.os = v; }),
@@ -328,7 +344,7 @@ function wrongCard(rows) {
       h('div', {}, h('b', {}, `${levelLabel(level)} ${levelName(level)}`), drawBoard(board, list.map((x, i) => ({ ...x.d, mark: i + 1 })), info.foes, true)),
       list.length ? bars(list.map((x, i) => ({ name: `${i + 1}번`, sub: pieceName(x.d), n: 99, values: [x.n], tip: `${i + 1}번 ${pieceName(x.d)}\n실패한 기록 ${fails}건 가운데 ${x.n}건, 기기 ${x.devices}대` })), { series: [{ name: '', color: 'var(--fail)' }], max: fails, format: v => count(v) + '건' })
         : h('p', { class: 'note' }, fails ? `실패한 기록이 ${fails}건 있지만, 똑같이 틀린 도미노는 아직 없어요.` : '이 판은 아직 실패한 기록이 없어요.'))),
-    list.length ? { head: ['번호', '도미노', '실패 기록', '기기'], rows: list.map((x, i) => [i + 1, pieceName(x.d), x.n, x.devices]) } : null);
+    list.length ? { head: ['번호', '칸 (왼쪽 위가 0,0)', '도미노', '실패 기록', '기기'], rows: list.map((x, i) => [i + 1, `${x.d.x},${x.d.y}`, pieceName(x.d), x.n, x.devices]) } : null);
 }
 
 // ----- 탭 3: 도전 -----
@@ -385,6 +401,7 @@ function deviceList() {
 
 // ----- 탭 4: 오류 (그리는 일은 errors.js) -----
 const errors = rows => errorTab({
+  copyOne: r => copyButton('이 오류만 복사하기', () => heading('오류 기록 1건', filterNow(), st.sample) + stallText([r], st.rows, st.filter.mine)),
   stalls: filterRows(st.stalls, st.filter), boards: rows, all: st.rows, shown: st.errShown, label: levelLabel, device: deviceName,
   more: () => { st.errShown += 40; draw(); },
   openBoard: r => {
@@ -395,6 +412,11 @@ const errors = rows => errorTab({
 });
 
 // ----- 탭 5: 판 찾기와 맵 재현 -----
+// 고른 조건에 맞는 판
+function found(rows) {
+  const q = st.find;
+  return rows.filter(r => (!q.mode || r.mode === q.mode) && (!q.uid || r.uid === q.uid) && (!q.level || r.level === q.level) && (!q.result || (q.result === 'clear' ? won(r) : q.result === 'failed' ? r.failed.length > 0 : !won(r))));
+}
 function findTab(rows) {
   const q = st.find;
   const inMode = rows.filter(r => !q.mode || r.mode === q.mode);
@@ -402,7 +424,7 @@ function findTab(rows) {
   if (q.level && !levels.includes(q.level)) levels.unshift(q.level);
   const people = [...groupBy(rows, r => r.uid)].sort((a, b) => st.filter.mine.has(b[0]) - st.filter.mine.has(a[0]) || b[1].length - a[1].length);
   if (q.uid && !people.some(p => p[0] === q.uid)) people.unshift([q.uid, []]);
-  const list = inMode.filter(r => (!q.uid || r.uid === q.uid) && (!q.level || r.level === q.level) && (!q.result || (q.result === 'clear' ? won(r) : q.result === 'failed' ? r.failed.length > 0 : !won(r))));
+  const list = found(rows);
   if (!list.includes(st.picked)) st.picked = null;
   const reset = () => { st.shown = FIRST; st.picked = null; };
   const detail = h('div', { class: 'detail' });
@@ -446,7 +468,7 @@ async function showDetail(box, r) {
       r.mode === 'stage' ? fact('별', `${r.stars}개`) : [fact('체력', r.hp.join(' → ') || '모름'), fact('뽑기 / 힌트', `${r.draws}번 / ${r.hints}번`), fact('유물', r.relics.map(k => info.relics[k] || k).join(', ') || '없음'), r.score === null ? null : fact('최종 점수', count(r.score))]),
     h('h2', {}, '시도 순서'),
     h('div', { class: 'tries' }, r.tries.slice(0, 60).map((x, i) => tip(h('span', { class: 'badge ' + x, tabindex: 0 }, `${i + 1}. ${RESULT[x]}`), `${time(r.trySec[i] ?? null)}` + (r.tryLeft[i] >= 0 ? `\n남은 말 ${r.tryLeft[i]}개` : '')))),
-    h('div', { class: 'row' }, h('button', { onclick: () => { st.find = { mode: '', level: '', result: '', uid: r.uid }; st.picked = null; st.shown = FIRST; draw(); scrollTo(0, 0); } }, '이 기기 기록 모두 보기'),
+    h('div', { class: 'row' }, copyButton('이 판 복사하기', () => heading('판 기록 1건', filterNow(), st.sample) + copyBoard(r)), h('button', { onclick: () => { st.find = { mode: '', level: '', result: '', uid: r.uid }; st.picked = null; st.shown = FIRST; draw(); scrollTo(0, 0); } }, '이 기기 기록 모두 보기'),
     h('button', { onclick: () => toggleMine(r.uid) }, mine ? '내 기기 표시 지우기' : '이 기기를 내 기기로 표시'))));
   try {
     const board = r.mode === 'challenge' ? (await unpackMap(r.map)).board : await stageBoard(r);

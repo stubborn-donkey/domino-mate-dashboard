@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { unpackMap } from '../js/variant.js';
+import { stallText } from '../js/copy.js';
+import { crashKey } from '../js/errors.js';
 import { clean, cleanStall, stuckMove, playTime, reached, lastPlaces, wrongPieces, summary, filterRows, runDepths, byDay, median, byRelic } from '../js/stats.js';
 
 // 1) 도전 맵 풀기: 게임이 압축하기 전 내용과 완전히 같아야 함
@@ -45,6 +47,21 @@ assert.deepEqual(byDay([ex, doc({ t: '2026-12-20 10:00:00+09:00' })]).map(d => d
 const ch = (stage, extra) => clean('i', { ...base, mode: 'challenge', level: 'c' + stage, stage, run_id: 'r', ...extra });
 assert.deepEqual(runDepths([ch(1), ch(4), ch(2)]), [4]);
 assert.deepEqual(byRelic([ch(1, { relics: ['fire'], attempt_results: ['clear'] }), ch(2, { relics: ['fire'] })]), [{ relic: 'fire', n: 2, clear: 0.5 }]);
+
+// 복사한 글: 다시 읽었을 때 기록과 같아야 하고, 기기 번호 전체는 나가면 안 됨
+{
+  const uid = 'abcdef0123456789', mine = new Set([uid]);
+  const b = doc({ uid, mode: 'challenge', level: 'c3', stage: 3, attempt_results: ['fail'], final_layout: ['1,2,0,n,'], map: { codec: 'godot4-deflate', data: 'AAAA' } });
+  const old = { ...doc({ uid, t: '2026-12-22 23:00:00+09:00' }), id: 'old' }, later = { ...old, id: 'later', t: '2026-12-24 00:00:00+09:00' };
+  const e = cleanStall('e', { name: 'web_stall', schema: 1, uid, t: '2026-12-23 07:00:00+09:00', reason: 'runtime_error', source_ver: '0.1.42', level: 'c3', phase: 'anim', action: 'settle', related_board: 'id', gap_ms: 0, trace: 'null_function.350ms.2736' });
+  const text = stallText([e, e], [later, b, old], mine), json = l => JSON.parse(l.slice(l.indexOf('{')));
+  const lines = text.split('\n');
+  assert.equal(json(lines[0]).trace, 'null_function.350ms.2736');
+  assert.deepEqual([json(lines[1]).final_layout, json(lines[1]).map.data], [['1,2,0,n,'], 'AAAA']);
+  assert.ok(lines[2].startsWith('  직전에 한 판') && json(lines[2]).id === 'old');
+  assert.ok(!text.includes('later') && !text.includes(uid));
+  assert.equal(crashKey(e.trace), 'null_function 2736');
+}
 
 // 6) 오류 기록: 난 버전으로 세고, 이상한 글자는 버리고, 도착하지 못한 이동만 고름
 const stall = x => cleanStall('id', { name: 'web_stall', schema: 1, uid: 'a', t: '2026-12-23 07:00:00+09:00', reason: 'frame_gap', source_ver: '0.1.36', ver: '0.1.37', level: 'tutorial_1', destination: 'tutorial_2', phase: 'result', gap_ms: 7654, ...x });
