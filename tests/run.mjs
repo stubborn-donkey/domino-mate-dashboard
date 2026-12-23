@@ -76,4 +76,9 @@ assert.deepEqual(lastPlaces(seq, '2026-12-18'), [{ level: 'pond_1', gone: 1, rec
 const bad = (uid, failed) => doc({ uid, attempt_results: ['fail'], first_layout: failed, last_failed_layout: failed });
 assert.deepEqual(wrongPieces([bad('a', ['1,1,0,n,', '2,2,2,n,', '5,5,0,n,']), bad('b', ['1,1,0,n,', '2,2,2,n,', '2,2,3,n,', '5,5,0,n,']), bad('b', ['2,2,3,n,', '9,9,0,n,']),
   doc({ result: 'clear', attempt_results: ['clear'], final_layout: ['5,5,0,n,'] })], ['1,1,0,n,']), [{ piece: '2,2,2,n,', n: 2, devices: 2 }]);
+
+// 10) 테스트로 보낸 기록은 평소 집계에서 빠지고, 폰과 배포한 웹 기록은 남음
+const usual = { days: 0, mine: new Set() };
+const kept = (os, ver) => [filterRows([doc({ os, ver })], usual).length, filterRows([stall({ os, ver })], usual).length];
+assert.deepEqual([kept('Linux', '0.1.0'), kept('Web', '0.1.0'), kept('Web', '0.1.36'), kept('Android', '0.1.0')], [[0, 0], [0, 0], [1, 1], [1, 1]]);
 console.log('모두 통과');

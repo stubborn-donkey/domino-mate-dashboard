@@ -7,6 +7,10 @@ const num = (v, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const str = (v, max = 80) => (typeof v === 'string' ? v.slice(0, max) : '');
 const strs = (v, max) => (Array.isArray(v) ? v.slice(0, max).map(x => str(x)) : []);
 
+// Claude가 테스트하며 보낸 기록인가. 폰은 Android, 웹은 Web 이라서 Linux 는 작업용 컴퓨터뿐이고,
+// 버전 0.1.0 은 배포하지 않은 빌드예요. 폰의 0.1.0 은 직접 깐 APK일 수 있어서 빼지 않아요.
+const isTest = d => d.os === 'Linux' || (d.os === 'Web' && d.ver === '0.1.0');
+
 // 들어온 기록 다듬기. 누구나 기록을 보낼 수 있어서, 모양이 이상한 것은 null 로 버려요.
 export function clean(id, d) {
   if (!d || d.name !== 'board' || d.schema !== 2) return null;            // 옛 형식은 뜻이 달라서 섞지 않음
@@ -18,7 +22,7 @@ export function clean(id, d) {
   const hp = Array.isArray(d.hp) ? d.hp.map(x => num(x)) : [];
   return {
     id: str(id), uid: str(d.uid), t: str(d.t, 25), day: d.t.slice(0, 10),
-    ver: str(d.ver, 20) || '?', os: str(d.os, 20) || '?', dev: d.dev === true,
+    ver: str(d.ver, 20) || '?', os: str(d.os, 20) || '?', dev: d.dev === true || isTest(d),
     mode: d.mode, level: d.level, result: RESULTS.includes(d.result) ? d.result : 'unknown',
     retries: num(d.retries), draws: num(d.draws), hints: num(d.hints),
     play, firstPush: num(d.first_push_sec, -1), enemies: num(d.enemies), remaining: num(d.remaining),
@@ -41,7 +45,7 @@ export function cleanStall(id, d) {
   return {
     id: str(id), uid: str(d.uid), t: str(d.t, 25), day: d.t.slice(0, 10), reason: d.reason,
     ver: word(d.source_ver) || word(d.ver) || '?',   // 보낸 버전(ver)이 아니라 오류가 난 버전으로 셈
-    os: str(d.os, 20) || '?', browser: word(d.browser),
+    os: str(d.os, 20) || '?', dev: isTest(d), browser: word(d.browser),
     level: /^([a-z]+_\d{1,3}|c\d{1,4})$/.test(d.level || '') ? d.level : '',
     to: word(d.destination), phase: word(d.phase), action: word(d.action), board: str(d.related_board),
     gap: Math.max(0, num(d.gap_ms)) / 1000,

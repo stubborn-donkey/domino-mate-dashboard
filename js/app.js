@@ -190,13 +190,13 @@ function check(label, on, onchange) {
 function filters() {
   const f = st.filter, all = k => [...new Set([...st.rows, ...st.stalls].map(r => r[k]))].sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
   // 평소에는 한 줄로 접어 두고, 지금 조건만 글로 보여 줌
-  const now = [f.days ? `최근 ${f.days}일` : '전체 기간', f.ver ? `버전 ${f.ver}` : '모든 버전', f.os || '모든 환경', f.hideMine && f.mine.size ? '내 기기 뺌' : '', f.extra ? '개발자·연습 포함' : ''].filter(Boolean).join(', ');
+  const now = [f.days ? `최근 ${f.days}일` : '전체 기간', f.ver ? `버전 ${f.ver}` : '모든 버전', f.os || '모든 환경', f.hideMine && f.mine.size ? '내 기기 뺌' : '', f.extra ? '개발자·연습·테스트 포함' : ''].filter(Boolean).join(', ');
   const box = h('details', { class: 'filters', open: st.filterOpen, ontoggle: () => { st.filterOpen = box.open; } }, h('summary', {}, '조건: ' + now), h('div', { class: 'row' },
     select('기간', String(f.days), [['0', '전체 기간'], ['7', '최근 7일'], ['30', '최근 30일']], v => { f.days = Number(v); }),
     select('게임 버전', f.ver, [['', '모든 버전'], ...all('ver').map(v => [v, v])], v => { f.ver = v; }),
     select('실행 환경', f.os, [['', '모든 환경'], ...all('os').map(v => [v, v])], v => { f.os = v; }),
     f.mine.size ? check('내 기기 빼기', f.hideMine, v => { f.hideMine = v; }) : null,
-    check('개발자 모드·연습 포함', f.extra, v => { f.extra = v; })));
+    check('개발자 모드·연습·테스트 포함', f.extra, v => { f.extra = v; })));
   return box;
 }
 
@@ -370,7 +370,7 @@ function toggleMine(uid) {
 
 // 기기 목록: 판 찾기 맨 위. 내 기기가 아직 없으면 펼쳐서 보여 줌
 function deviceList() {
-  const all = [...groupBy(st.rows, r => r.uid)].map(([uid, l]) => ({ uid, n: l.length, last: l[0].t, os: l[0].os })).sort((a, b) => (a.last < b.last ? 1 : -1));
+  const all = [...groupBy(st.rows.filter(r => st.filter.extra || !r.dev), r => r.uid)].map(([uid, l]) => ({ uid, n: l.length, last: l[0].t, os: l[0].os })).sort((a, b) => (a.last < b.last ? 1 : -1));
   const open = st.devOpen ?? !all.some(d => st.filter.mine.has(d.uid));
   const box = h('details', { class: 'card devices', open }, h('summary', {}, `기기 목록 ${all.length}대, 내 기기 표시하기`),
     h('p', { class: 'note' }, '방금 플레이한 시각과 같은 기기가 내 기기예요. 최근에 한 순서로 나와요.'),
